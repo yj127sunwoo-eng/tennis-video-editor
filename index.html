@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>테니스 영상 편집기</title>
+<meta name="theme-color" content="#12181b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="테니스 편집">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Malgun Gothic", system-ui, sans-serif; background: #12181b; color: #e8eef0; }
+  main { max-width: 960px; margin: 0 auto; padding: 24px 16px 60px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  p.sub { margin: 0 0 18px; color: #93a4ab; font-size: 14px; }
+  [hidden] { display: none !important; }
+  .card { background: #1b2428; border-radius: 12px; padding: 16px; margin-bottom: 14px; }
+  #drop { border: 2px dashed #48606a; text-align: center; padding: 34px; cursor: pointer; display: block; }
+  #drop.over { border-color: #c6e83b; background: #222f27; }
+  video { width: 100%; max-height: 52vh; background: #000; border-radius: 8px; }
+  canvas { width: 100%; height: 90px; display: block; cursor: pointer; border-radius: 6px; background: #0e1315; margin-top: 10px; }
+  button { font: inherit; font-size: 14px; border: 0; border-radius: 7px; padding: 7px 13px; background: #31434b; color: #e8eef0; cursor: pointer; }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: #c6e83b; color: #15200a; font-weight: bold; font-size: 16px; padding: 11px 22px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+  .sliders { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px 24px; }
+  .sliders label { font-size: 14px; display: block; }
+  .sliders small { display: block; color: #93a4ab; }
+  input[type=range] { width: 100%; accent-color: #c6e83b; }
+  progress { width: 100%; accent-color: #c6e83b; }
+  #summary { font-size: 16px; font-weight: bold; }
+  #list { max-height: 320px; overflow-y: auto; margin-top: 10px; }
+  .seg { display: flex; gap: 10px; align-items: center; padding: 6px 4px; border-bottom: 1px solid #2b383e; font-size: 14px; flex-wrap: wrap; }
+  .seg.off span { opacity: .4; text-decoration: line-through; }
+  .seg span { min-width: 210px; }
+  .seg button { padding: 3px 8px; font-size: 12px; }
+  .error { color: #ff9b8a; }
+  @media (max-width: 600px), (pointer: coarse) {
+    main { padding: 14px 10px calc(40px + env(safe-area-inset-bottom)); }
+    .card { padding: 12px; }
+    button { min-height: 40px; }
+    .seg button { min-height: 36px; padding: 6px 10px; font-size: 13px; }
+    .seg { gap: 6px; padding: 10px 0; }
+    .seg span { min-width: 0; flex: 1 0 calc(100% - 40px); }
+    .seg button { flex: 1 0 auto; }
+    #list { max-height: none; }
+    input[type=checkbox] { width: 22px; height: 22px; accent-color: #c6e83b; }
+    input[type=range] { height: 32px; }
+    video { max-height: 40vh; }
+    #save, #share { width: 100%; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>🎾 테니스 영상 편집기</h1>
+  <p class="sub">공 치는 소리를 찾아 경기 장면만 남기고 쉬는 시간은 잘라냅니다. 영상은 이 기기 밖으로 나가지 않습니다.</p>
+
+  <label id="drop" class="card">
+    <input id="file" type="file" accept="video/mp4,video/quicktime,video/*,.mp4,.mov,.m4v" hidden>
+    <b>여기를 눌러 영상을 선택하세요</b><br>
+    <small>MP4 / MOV (휴대폰·액션캠 원본)</small>
+  </label>
+
+  <div id="status" class="card" hidden>
+    <div id="statusText"></div>
+    <progress id="bar" max="1" value="0"></progress>
+  </div>
+
+  <section id="editor" hidden>
+    <div class="card">
+      <video id="video" controls playsinline></video>
+      <canvas id="timeline"></canvas>
+      <div class="row">
+        <label><input type="checkbox" id="skip" checked> 삭제할 부분은 건너뛰며 재생</label>
+        <span style="flex:1"></span>
+        <button id="markStart">⏺ 여기부터 살리기</button>
+        <button id="markEnd" disabled>⏹ 여기까지</button>
+      </div>
+    </div>
+
+    <div class="card sliders">
+      <label>소리 감도: <b id="vSens"></b><input id="sens" type="range" min="1" max="10" value="5"><small>타구를 놓치면 올리고, 잡음까지 잡히면 내리세요</small></label>
+      <label>쉬는 시간 기준: <b id="vGap"></b><input id="gap" type="range" min="2" max="10" step="0.5" value="4.5"><small>타구 사이가 이보다 길면 랠리가 끝난 것으로 봅니다</small></label>
+      <label>랠리 앞 여유: <b id="vPre"></b><input id="pre" type="range" min="0" max="8" step="0.5" value="3"><small>서브 준비 장면</small></label>
+      <label>랠리 뒤 여유: <b id="vPost"></b><input id="post" type="range" min="0" max="8" step="0.5" value="2"><small>마지막 타구 후 결과 장면</small></label>
+      <label>최소 타구 수: <b id="vHits"></b><input id="minHits" type="range" min="1" max="6" value="2"><small>서브 에이스가 빠지면 1로 낮추세요</small></label>
+    </div>
+
+    <div class="card">
+      <div id="summary"></div>
+      <div id="list"></div>
+      <div class="row">
+        <button id="save" class="primary">✂️ 편집본 저장</button>
+        <button id="share" hidden>📤 공유 · 사진첩에 저장</button>
+        <span id="saveMsg"></span>
+      </div>
+    </div>
+  </section>
+</main>
+<script src="mp4.js"></script>
+<script src="detect.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
