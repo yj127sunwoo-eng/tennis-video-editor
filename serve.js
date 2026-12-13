@@ -1,7 +1,7 @@
 // 사람의 자세를 보고 서브를 찾는다. (MediaPipe Pose Landmarker, 기기 안에서 실행)
 'use strict';
 const Serve = (() => {
-  const STEP = 0.2; // 0.2초마다 자세를 확인
+  const STEP = 0.25; // 0.25초마다 자세를 확인
   let loading = null;
 
   function loadModel() {
@@ -69,10 +69,12 @@ const Serve = (() => {
     let spent = 0.1;
     // 먼 쪽 선수는 작게 보여서, 화면 위쪽 가운데를 한 번 더 확대해서 확인
     const views = [[0, 0, 1, 1], [0.2, 0.1, 0.6, 0.5]];
+    // 평소에는 두 화면을 번갈아 한 번씩, 팔이 올라가면 1.5초 동안 둘 다 확인 (속도 2배)
+    let turn = 0, closeUntil = -1;
     const inspect = (el, t) => {
       const begin = performance.now();
       const people = []; // [팔 높이, 발 x, 발 y, 몸통 길이] — 좌표는 전체 화면 기준
-      for (const [x, y, w, h] of views) {
+      for (const [x, y, w, h] of t < closeUntil ? views : [views[turn++ % views.length]]) {
         const sw = el.videoWidth * w, sh = el.videoHeight * h, scale = Math.min(3, 960 / sw);
         canvas.width = Math.round(sw * scale); canvas.height = Math.round(sh * scale);
         g.drawImage(el, el.videoWidth * x, el.videoHeight * y, sw, sh, 0, 0, canvas.width, canvas.height);
@@ -83,6 +85,7 @@ const Serve = (() => {
           people.push([lift, x + fx * w, y + fy * h, torso * h]);
         }
       }
+      if (people.some(([lift]) => lift > 0)) closeUntil = t + 1.5;
       lifts.push([t, people]);
       spent = spent * 0.8 + 0.2 * (performance.now() - begin) / 1000;
     };
