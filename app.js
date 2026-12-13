@@ -1,7 +1,14 @@
 'use strict';
 const $ = (id) => document.getElementById(id);
 const video = $('video');
-const state = { movie: null, db: null, hits: [], segments: [], markFrom: null, url: null, busy: false };
+const state = { movie: null, db: null, hits: [], segments: [], markFrom: null, url: null, busy: false, auto: false };
+const SERVE_LEAD = 2; // 서브 버튼을 누른 시점보다 2초 앞부터 살림
+
+// 직접 표시한 구간은 영상별로 저장해 두어, 앱이 꺼져도 이어서 작업할 수 있게 함
+const storeKey = () => `marks:${state.movie.file.name}:${state.movie.file.size}`;
+function remember() {
+  if (state.movie) localStorage.setItem(storeKey(), JSON.stringify(state.segments.filter((s) => s.manual)));
+}
 
 const fmt = (t) => {
   const s = Math.round(t * 10) / 10, m = Math.floor(s / 60);
@@ -20,34 +27,76 @@ function status(text, progress, isError) {
 async function load(file) {
   if (state.busy) return;
   state.busy = true;
-  // 분석 중에 휴대폰 화면이 꺼지면 작업이 멈출 수 있어 켜 둠
-  const lock = await navigator.wakeLock?.request('screen').catch(() => null);
   $('editor').hidden = true;
-  Object.assign(state, { db: null, hits: [], segments: [], markFrom: null });
-  $('markEnd').disabled = true;
+  Object.assign(state, { movie: null, db: null, hits: [], segments: [] });
+  setMark(null);
   $('saveMsg').textContent = '';
   try {
     status('영상 정보를 읽는 중…', 0);
     state.movie = await MP4.parse(file);
     if (state.url) URL.revokeObjectURL(state.url);
     video.src = state.url = URL.createObjectURL(file);
-    let problem = null;
-    try {
-      state.db = await Detect.envelope(state.movie, (p) => status(`타구음 분석 중… ${Math.round(p * 100)}%`, p));
-    } catch (e) {
-      console.error(e);
-      problem = e.message + ' 아래 버튼으로 살릴 구간을 직접 표시할 수 있습니다.';
-    }
+    video.playbackRate = video.defaultPlaybackRate;
+    state.segments = JSON.parse(localStorage.getItem(storeKey()) || '[]');
     $('editor').hidden = false;
+    status(null);
     update();
-    status(problem, null, true);
   } catch (e) {
     console.error(e);
     status(e.message, null, true);
   } finally {
     state.busy = false;
+  }
+  if (state.auto && state.movie) analyze();
+}
+
+// 소리 분석은 자동 편집을 고른 경우에만 (긴 영상은 시간이 걸림)
+async function analyze() {
+  if (state.busy || !state.movie || state.db) return;
+  state.busy = true;
+  // 분석 중에 휴대폰 화면이 꺼지면 작업이 멈출 수 있어 켜 둠
+  const lock = await navigator.wakeLock?.request('screen').catch(() => null);
+  try {
+    state.db = await Detect.envelope(state.movie, (p) => status(`타구음 분석 중… ${Math.round(p * 100)}%`, p));
+    status(null);
+    update();
+  } catch (e) {
+    console.error(e);
+    status(e.message + ' "보면서 직접 편집"을 사용해 주세요.', null, true);
+  } finally {
+    state.busy = false;
     lock?.release().catch(() => {});
   }
+}
+
+function setMode(auto) {
+  if (state.busy) return;
+  state.auto = auto;
+  $('modeAuto').className = auto ? 'on' : '';
+  $('modeManual').className = auto ? '' : 'on';
+  $('autoSettings').hidden = !auto;
+  status(null);
+  update();
+  if (auto) analyze();
+}
+
+function setMark(time) {
+  state.markFrom = time;
+  $('markStart').disabled = time != null;
+  $('markEnd').disabled = time == null;
+}
+
+function endMark() {
+  if (state.markFrom == null) return;
+  const start = Math.max(0, state.markFrom - SERVE_LEAD);
+  const end = Math.min(state.movie.duration, video.currentTime + 0.5);
+  setMark(null);
+  if (end - start >= SERVE_LEAD) {
+    state.segments.push({ start, end, on: true, manual: true });
+    state.segments.sort((a, b) => a.start - b.start);
+    remember();
+  }
+  render();
 }
 
 function settings() {
@@ -63,7 +112,7 @@ function update() {
   $('vPost').textContent = o.post + '초';
   $('vHits').textContent = o.minHits + '회';
   if (!state.movie) return;
-  state.hits = state.db ? Detect.findHits(state.db, 33 - o.sens * 3) : [];
+  state.hits = state.auto && state.db ? Detect.findHits(state.db, 33 - o.sens * 3) : [];
   const manual = state.segments.filter((s) => s.manual);
   const auto = Detect.segments(state.hits, state.movie.duration, o)
     .filter((a) => !manual.some((m) => a.start < m.end && m.start < a.end))
@@ -79,7 +128,7 @@ function render() {
     const row = document.createElement('div');
     row.className = 'seg' + (seg.on ? '' : ' off');
     const check = Object.assign(document.createElement('input'), { type: 'checkbox', checked: seg.on });
-    check.onchange = () => { seg.on = check.checked; seg.manual = true; render(); };
+    check.onchange = () => { seg.on = check.checked; seg.manual = true; remember(); render(); };
     const label = document.createElement('span');
     label.textContent = `${i + 1}. ${fmt(seg.start)} ~ ${fmt(seg.end)} (${(seg.end - seg.start).toFixed(1)}초${seg.hits ? `, 타구 ${seg.hits}` : ', 직접 추가'})`;
     row.append(check, label);
@@ -95,6 +144,7 @@ function render() {
       if (key === 'start' ? v >= seg.end : v <= seg.start) return;
       seg[key] = v; seg.manual = true;
       video.currentTime = key === 'start' ? v : Math.max(seg.start, v - 2);
+      remember();
       render();
     };
     button('시작 −1초', nudge('start', -1));
@@ -107,7 +157,7 @@ function render() {
   const kept = merged().reduce((n, s) => n + s.end - s.start, 0);
   $('summary').textContent = active().length
     ? `원본 ${fmt(total)} → 편집본 약 ${fmt(kept)} (${active().length}개 구간, ${fmt(total - kept)} 삭제)`
-    : '살릴 구간이 없습니다. 감도를 올리거나 직접 구간을 표시해 주세요.';
+    : state.auto ? '살릴 구간이 없습니다. 감도를 올려 주세요.' : '영상을 재생하면서 서브 때 "서브 시작", 점수가 나면 "랠리 끝"을 누르세요.';
   $('save').disabled = $('share').disabled = !active().length;
   draw();
 }
@@ -227,14 +277,16 @@ $('timeline').onclick = (e) => {
 };
 video.addEventListener('seeked', draw);
 addEventListener('resize', draw);
-$('markStart').onclick = () => { state.markFrom = video.currentTime; $('markEnd').disabled = false; video.play(); };
-$('markEnd').onclick = () => {
-  const start = state.markFrom, end = video.currentTime;
-  state.markFrom = null;
-  $('markEnd').disabled = true;
-  if (end - start < 0.5) return;
-  state.segments.push({ start, end, on: true, manual: true });
-  state.segments.sort((a, b) => a.start - b.start);
-  render();
+$('markStart').onclick = () => { setMark(video.currentTime); video.play(); };
+$('markEnd').onclick = endMark;
+video.addEventListener('ended', endMark);
+$('back').onclick = () => { video.currentTime -= 5; };
+$('forward').onclick = () => { video.currentTime += 5; };
+$('speed').onclick = () => {
+  const rate = { 1: 1.5, 1.5: 2, 2: 1 }[video.playbackRate] || 1;
+  video.playbackRate = video.defaultPlaybackRate = rate;
+  $('speed').textContent = `재생 속도 ${rate}배`;
 };
+$('modeManual').onclick = () => setMode(false);
+$('modeAuto').onclick = () => setMode(true);
 update();

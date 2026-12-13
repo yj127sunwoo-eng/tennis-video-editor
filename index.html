@@ -38,6 +38,12 @@
   .seg span { min-width: 210px; }
   .seg button { padding: 3px 8px; font-size: 12px; }
   .error { color: #ff9b8a; }
+  .modes, .marks { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+  .modes button.on { background: #c6e83b; color: #15200a; font-weight: bold; }
+  .marks { margin: 10px 0 0; }
+  .marks button { font-size: 18px; font-weight: bold; min-height: 76px; background: #2f6b4f; }
+  .marks #markEnd { background: #8a4a32; }
+  .marks small { display: block; font-size: 12px; font-weight: normal; opacity: .8; }
   @media (max-width: 600px), (pointer: coarse) {
     main { padding: 14px 10px calc(40px + env(safe-area-inset-bottom)); }
     .card { padding: 12px; }
@@ -57,7 +63,7 @@
 <body>
 <main>
   <h1>🎾 테니스 영상 편집기</h1>
-  <p class="sub">공 치는 소리를 찾아 경기 장면만 남기고 쉬는 시간은 잘라냅니다. 영상은 이 기기 밖으로 나가지 않습니다.</p>
+  <p class="sub">경기 장면만 남기고 쉬는 시간은 잘라냅니다.영상은 이 기기 밖으로 나가지 않습니다.</p>
 
   <label id="drop" class="card">
     <input id="file" type="file" accept="video/mp4,video/quicktime,video/*,.mp4,.mov,.m4v" hidden>
@@ -71,21 +77,30 @@
   </div>
 
   <section id="editor" hidden>
+    <div class="modes">
+      <button id="modeManual" class="on">👀 보면서 직접 편집</button>
+      <button id="modeAuto">🔊 소리로 자동 편집</button>
+    </div>
     <div class="card">
       <video id="video" controls playsinline></video>
       <canvas id="timeline"></canvas>
+      <div class="marks">
+        <button id="markStart">🎾 서브 시작<small>2초 전부터 살림</small></button>
+        <button id="markEnd" disabled>⏹ 랠리 끝<small>여기까지 살림</small></button>
+      </div>
       <div class="row">
-        <label><input type="checkbox" id="skip" checked> 삭제할 부분은 건너뛰며 재생</label>
+        <button id="back">⏪ 5초</button>
+        <button id="forward">5초 ⏩</button>
+        <button id="speed">재생 속도 1배</button>
         <span style="flex:1"></span>
-        <button id="markStart">⏺ 여기부터 살리기</button>
-        <button id="markEnd" disabled>⏹ 여기까지</button>
+        <label><input type="checkbox" id="skip"> 삭제할 부분은 건너뛰며 재생</label>
       </div>
     </div>
 
-    <div class="card sliders">
+    <div id="autoSettings" class="card sliders" hidden>
       <label>소리 감도: <b id="vSens"></b><input id="sens" type="range" min="1" max="10" value="5"><small>타구를 놓치면 올리고, 잡음까지 잡히면 내리세요</small></label>
       <label>쉬는 시간 기준: <b id="vGap"></b><input id="gap" type="range" min="2" max="10" step="0.5" value="4.5"><small>타구 사이가 이보다 길면 랠리가 끝난 것으로 봅니다</small></label>
-      <label>랠리 앞 여유: <b id="vPre"></b><input id="pre" type="range" min="0" max="8" step="0.5" value="3"><small>서브 준비 장면</small></label>
+      <label>랠리 앞 여유: <b id="vPre"></b><input id="pre" type="range" min="0" max="8" step="0.5" value="2"><small>서브 준비 장면</small></label>
       <label>랠리 뒤 여유: <b id="vPost"></b><input id="post" type="range" min="0" max="8" step="0.5" value="2"><small>마지막 타구 후 결과 장면</small></label>
       <label>최소 타구 수: <b id="vHits"></b><input id="minHits" type="range" min="1" max="6" value="2"><small>서브 에이스가 빠지면 1로 낮추세요</small></label>
     </div>
