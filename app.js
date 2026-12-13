@@ -21,7 +21,7 @@ function drawCourt() {
   c.width = video.videoWidth; c.height = video.videoHeight;
   g.drawImage(video, 0, 0);
   const r = Math.max(5, c.width / 100);
-  g.fillStyle = g.strokeStyle = '#ff2d55'; g.lineWidth = r / 2;
+  g.fillStyle = g.strokeStyle = '#e8896b'; g.lineWidth = r / 2;
   picking.forEach(([x, y], i) => {
     g.beginPath(); g.arc(x * c.width, y * c.height, r, 0, 7); g.fill();
     if (i % 2) { g.beginPath(); g.moveTo(picking[i - 1][0] * c.width, picking[i - 1][1] * c.height); g.lineTo(x * c.width, y * c.height); g.stroke(); }
@@ -265,17 +265,17 @@ function draw() {
   if (!state.movie || !c.clientWidth) return;
   c.width = c.clientWidth; c.height = c.clientHeight;
   const g = c.getContext('2d'), w = c.width, h = c.height, dur = state.movie.duration;
-  g.fillStyle = 'rgba(198,232,59,.28)';
+  g.fillStyle = 'rgba(200,207,138,.3)';
   for (const s of active()) g.fillRect(s.start / dur * w, 0, Math.max(1, (s.end - s.start) / dur * w), h);
   if (state.auto && state.source !== 'sound' && state.motion) {
-    g.fillStyle = '#5f7a85';
+    g.fillStyle = '#5c8270';
     const top = state.motion.reduce((a, b) => Math.max(a, b), 0.001);
     for (let x = 0; x < w; x++) {
       const bar = state.motion[Math.floor(x / w * state.motion.length)] / top * h;
       g.fillRect(x, h - bar, 1, bar);
     }
   } else if (state.db) {
-    g.fillStyle = '#5f7a85';
+    g.fillStyle = '#5c8270';
     for (let x = 0; x < w; x++) {
       let peak = -70;
       const to = Math.floor((x + 1) / w * state.db.length);
@@ -284,9 +284,9 @@ function draw() {
       g.fillRect(x, h - bar, 1, bar);
     }
   }
-  g.fillStyle = '#ffb347';
+  g.fillStyle = '#d4906a';
   for (const t of state.hits) g.fillRect(t / dur * w, 0, 1, 7);
-  g.fillStyle = '#fff';
+  g.fillStyle = '#efeadf';
   g.fillRect(video.currentTime / dur * w - 1, 0, 2, h);
 }
 

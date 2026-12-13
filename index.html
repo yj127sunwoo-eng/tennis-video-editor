@@ -4,56 +4,76 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>테니스 영상 편집기</title>
-<meta name="theme-color" content="#12181b">
+<meta name="theme-color" content="#14211d">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="테니스 편집">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-180.png">
 <style>
+  /* 색: 짙은 코트 초록, 클레이(흙), 바랜 테니스공, 라인 흰색 */
+  :root {
+    --bg: #14211d; --card: #1d2d28; --edge: #31463e; --text: #efeadf; --muted: #a2b1a7;
+    --ball: #c8cf8a; --ball-dark: #222a12; --court: #3c6553; --clay: #a0654d; --line: rgba(239,234,223,.55);
+  }
   * { box-sizing: border-box; }
-  body { margin: 0; font-family: "Malgun Gothic", system-ui, sans-serif; background: #12181b; color: #e8eef0; }
-  main { max-width: 960px; margin: 0 auto; padding: 24px 16px 60px; }
-  h1 { font-size: 22px; margin: 0 0 4px; }
-  p.sub { margin: 0 0 18px; color: #93a4ab; font-size: 14px; }
+  body { margin: 0; font-family: "Malgun Gothic", system-ui, sans-serif; background: var(--bg); color: var(--text); }
+  main { max-width: 960px; margin: 0 auto; padding: 20px 16px 60px; }
   [hidden] { display: none !important; }
-  .card { background: #1b2428; border-radius: 12px; padding: 16px; margin-bottom: 14px; }
-  #drop { border: 2px dashed #48606a; text-align: center; padding: 34px; cursor: pointer; display: block; }
-  #drop.over { border-color: #c6e83b; background: #222f27; }
-  video { width: 100%; max-height: 52vh; background: #000; border-radius: 8px; }
-  canvas { width: 100%; height: 90px; display: block; cursor: pointer; border-radius: 6px; background: #0e1315; margin-top: 10px; }
-  button { font: inherit; font-size: 14px; border: 0; border-radius: 7px; padding: 7px 13px; background: #31434b; color: #e8eef0; cursor: pointer; }
+
+  /* 머리: 위에서 본 코트 */
+  header { position: relative; overflow: hidden; border-radius: 16px; background: var(--court); margin-bottom: 14px; padding: 22px 24px; min-height: 108px; }
+  header svg.court { position: absolute; right: 0; top: 0; height: 100%; width: 42%; opacity: .32; -webkit-mask-image: linear-gradient(90deg, transparent, #000 75%); mask-image: linear-gradient(90deg, transparent, #000 75%); }
+  header .title { position: relative; display: flex; gap: 14px; align-items: center; }
+  header .ball { width: 46px; height: 46px; flex: none; }
+  h1 { font-size: 23px; margin: 0 0 4px; letter-spacing: -.3px; }
+  p.sub { margin: 0; color: #d6ddd3; font-size: 13.5px; }
+
+  .card { background: var(--card); border: 1px solid var(--edge); border-radius: 14px; padding: 16px; margin-bottom: 14px; }
+  #drop { border: 2px dashed #5d7a6c; text-align: center; padding: 30px; cursor: pointer; display: block; }
+  #drop svg { width: 120px; height: 68px; display: block; margin: 0 auto 12px; }
+  #drop small { color: var(--muted); }
+  #drop.over, #drop:hover { border-color: var(--ball); background: #23362e; }
+  video { width: 100%; max-height: 52vh; background: #000; border-radius: 10px; }
+  canvas { width: 100%; height: 90px; display: block; cursor: pointer; border-radius: 8px; background: #101a17; margin-top: 10px; }
+  button { font: inherit; font-size: 14px; border: 1px solid var(--edge); border-radius: 999px; padding: 7px 15px; background: #29403a; color: var(--text); cursor: pointer; }
+  button:hover:not(:disabled) { filter: brightness(1.12); }
   button:disabled { opacity: .45; cursor: default; }
-  button.primary { background: #c6e83b; color: #15200a; font-weight: bold; font-size: 16px; padding: 11px 22px; }
+  button.primary { background: var(--ball); border-color: var(--ball); color: var(--ball-dark); font-weight: bold; font-size: 16px; padding: 12px 24px; }
   .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
   .sliders { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px 24px; }
   .sliders label { font-size: 14px; display: block; }
-  .sliders small { display: block; color: #93a4ab; }
-  input[type=range] { width: 100%; accent-color: #c6e83b; }
-  progress { width: 100%; accent-color: #c6e83b; }
-  #summary { font-size: 16px; font-weight: bold; }
+  .sliders small { display: block; color: var(--muted); }
+  .sliders b { color: var(--ball); }
+  input[type=range], progress { width: 100%; accent-color: var(--ball); }
+  #summary { font-size: 16px; font-weight: bold; border-left: 4px solid var(--clay); padding-left: 10px; }
   #list { max-height: 320px; overflow-y: auto; margin-top: 10px; }
-  .seg { display: flex; gap: 10px; align-items: center; padding: 6px 4px; border-bottom: 1px solid #2b383e; font-size: 14px; flex-wrap: wrap; }
+  .seg { display: flex; gap: 10px; align-items: center; padding: 7px 4px; border-bottom: 1px solid var(--edge); font-size: 14px; flex-wrap: wrap; }
   .seg.off span { opacity: .4; text-decoration: line-through; }
   .seg span { min-width: 210px; }
-  .seg button { padding: 3px 8px; font-size: 12px; }
-  .error { color: #ff9b8a; }
-  #downloadBar { position: sticky; bottom: 0; z-index: 5; display: grid; gap: 6px; padding: 10px 0 calc(10px + env(safe-area-inset-bottom)); background: #12181b; border-top: 1px solid #2b383e; }
+  .seg button { padding: 3px 9px; font-size: 12px; }
+  .seg input { accent-color: var(--ball); }
+  .error { color: #eeab94; }
+  #downloadBar { position: sticky; bottom: 0; z-index: 5; display: grid; gap: 6px; padding: 10px 0 calc(10px + env(safe-area-inset-bottom)); background: var(--bg); border-top: 1px solid var(--edge); }
   #saveMsg { font-size: 14px; text-align: center; }
   #saveMsg:empty { display: none; }
-  #saveMsg a { color: #c6e83b; }
-  .modes, .marks { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
-  .modes { grid-template-columns: repeat(2, 1fr); }
+  #saveMsg a { color: var(--ball); }
+  .modes, .marks { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 10px; }
+  .modes button { border-radius: 10px; padding: 11px 8px; background: var(--card); }
+  .modes button.on { background: var(--court); border-color: var(--ball); box-shadow: inset 0 -3px 0 var(--ball); font-weight: bold; }
   #scan { max-height: 30vh; margin-bottom: 8px; }
-  #courtHelp { font-size: 14px; margin-top: 8px; color: #93a4ab; }
+  #courtHelp { font-size: 14px; margin-top: 8px; color: var(--muted); }
   #courtCanvas { height: auto; touch-action: manipulation; }
-  .modes button.on { background: #c6e83b; color: #15200a; font-weight: bold; }
   .marks { margin: 10px 0 0; }
-  .marks button { font-size: 18px; font-weight: bold; min-height: 76px; background: #2f6b4f; }
-  .marks #markEnd { background: #8a4a32; }
+  .marks button { font-size: 18px; font-weight: bold; min-height: 76px; border-radius: 12px; background: var(--court); }
+  .marks #markEnd { background: var(--clay); }
   .marks small { display: block; font-size: 12px; font-weight: normal; opacity: .8; }
   @media (max-width: 600px), (pointer: coarse) {
-    main { padding: 14px 10px calc(40px + env(safe-area-inset-bottom)); }
+    main { padding: 12px 10px calc(40px + env(safe-area-inset-bottom)); }
+    header { padding: 16px 14px; min-height: 0; }
+    header .ball { width: 36px; height: 36px; }
+    h1 { font-size: 19px; }
+    p.sub { font-size: 12.5px; }
     .card { padding: 12px; }
     button { min-height: 40px; }
     .seg button { min-height: 36px; padding: 6px 10px; font-size: 13px; }
@@ -61,7 +81,7 @@
     .seg span { min-width: 0; flex: 1 0 calc(100% - 40px); }
     .seg button { flex: 1 0 auto; }
     #list { max-height: none; }
-    input[type=checkbox] { width: 22px; height: 22px; accent-color: #c6e83b; }
+    input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--ball); }
     input[type=range] { height: 32px; }
     video { max-height: 40vh; }
     #save, #share { width: 100%; }
@@ -70,11 +90,36 @@
 </head>
 <body>
 <main>
-  <h1>🎾 테니스 영상 편집기</h1>
-  <p class="sub">경기 장면만 남기고 쉬는 시간은 잘라냅니다.영상은 이 기기 밖으로 나가지 않습니다.</p>
+  <header>
+    <svg class="court" viewBox="0 0 300 120" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
+      <g fill="none" stroke="#efeadf" stroke-width="2">
+        <rect x="40" y="14" width="250" height="92"/>
+        <path d="M40 27H290M40 93H290M98 27V93M232 27V93M98 60H232"/>
+        <path d="M165 6V114" stroke-width="4" stroke-dasharray="2 3"/>
+      </g>
+    </svg>
+    <div class="title">
+      <svg class="ball" viewBox="0 0 48 48" aria-hidden="true">
+        <circle cx="24" cy="24" r="22" fill="#c8cf8a"/>
+        <path d="M7 10C19 17 19 31 7 38M41 10C29 17 29 31 41 38" fill="none" stroke="#efeadf" stroke-width="3" stroke-linecap="round"/>
+      </svg>
+      <div>
+        <h1>테니스 영상 편집기</h1>
+        <p class="sub">랠리만 남기고 쉬는 시간은 잘라냅니다. 영상은 이 기기 밖으로 나가지 않습니다.</p>
+      </div>
+    </div>
+  </header>
 
   <label id="drop" class="card">
     <input id="file" type="file" accept="video/mp4,video/quicktime,video/*,.mp4,.mov,.m4v" hidden>
+    <svg viewBox="0 0 120 68" aria-hidden="true">
+      <rect x="1" y="1" width="118" height="66" rx="4" fill="#a0654d"/>
+      <g fill="none" stroke="#efeadf" stroke-width="1.5">
+        <path d="M12 10H108V58H12ZM12 17H108M12 51H108M34 17V51M86 17V51M34 34H86"/>
+        <path d="M60 5V63" stroke-width="2.5"/>
+      </g>
+      <circle cx="78" cy="26" r="5" fill="#c8cf8a"/>
+    </svg>
     <b>여기를 눌러 영상을 선택하세요</b><br>
     <small>MP4 / MOV (휴대폰·액션캠 원본)</small>
   </label>
