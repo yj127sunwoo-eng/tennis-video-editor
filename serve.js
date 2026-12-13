@@ -60,21 +60,37 @@ const Serve = (() => {
     return outside(a, b, middle(c, d)) || outside(c, d, middle(a, b));
   }
 
+  // 확대해서 볼 영역: 두 베이스라인을 각각 좌우 절반으로 나눔. 선수는 작게 찍히므로 확대해야 읽힘
+  function regions(court) {
+    const out = [];
+    const [a, b, c, d] = court.points;
+    for (const [p, q] of [[a, b], [c, d]]) {
+      const w = Math.min(0.6, Math.abs(q[0] - p[0]) * 0.65 + 0.02);
+      const h = Math.min(0.7, w * court.aspect * 0.65);
+      for (const f of [0.25, 0.75]) {
+        const cx = p[0] + (q[0] - p[0]) * f, cy = p[1] + (q[1] - p[1]) * f;
+        out.push([Math.max(0, Math.min(1 - w, cx - w / 2)), Math.max(0, Math.min(1 - h, cy - h * 0.7)), w, h]);
+      }
+    }
+    return out;
+  }
+
   // 화면을 훑으며 움직임과 팔 높이를 함께 기록
-  async function capture(video, url, duration, onProgress) {
+  async function capture(video, url, duration, onProgress, court) {
     const model = await loadModel();
     const canvas = document.createElement('canvas');
     const g = canvas.getContext('2d');
     const lifts = [];
-    let spent = 0.1;
-    // 먼 쪽 선수는 작게 보여서, 화면 위쪽 가운데를 한 번 더 확대해서 확인
-    const views = [[0, 0, 1, 1], [0.2, 0.1, 0.6, 0.5]];
-    // 평소에는 두 화면을 번갈아 한 번씩, 팔이 올라가면 1.5초 동안 둘 다 확인 (속도 2배)
+    let spent = 0.5; // 첫 분석은 오래 걸리므로 천천히 시작해야 앞부분 서브를 놓치지 않음
+    const views = regions(court);
+    // 평소에는 네 영역 중 둘씩 번갈아, 팔이 올라가면 1.5초 동안 모두 확인
     let turn = 0, closeUntil = -1;
     const inspect = (el, t) => {
       const begin = performance.now();
       const people = []; // [팔 높이, 발 x, 발 y, 몸통 길이] — 좌표는 전체 화면 기준
-      for (const [x, y, w, h] of t < closeUntil ? views : [views[turn++ % views.length]]) {
+      turn++;
+      // 가까운 쪽 하나 + 먼 쪽 하나씩 (0,2 → 1,3)
+      for (const [x, y, w, h] of t < closeUntil ? views : [views[turn % 2], views[2 + (turn % 2)]]) {
         const sw = el.videoWidth * w, sh = el.videoHeight * h, scale = Math.min(3, 960 / sw);
         canvas.width = Math.round(sw * scale); canvas.height = Math.round(sh * scale);
         g.drawImage(el, el.videoWidth * x, el.videoHeight * y, sw, sh, 0, 0, canvas.width, canvas.height);
@@ -95,20 +111,22 @@ const Serve = (() => {
     return { lifts, motion };
   }
 
-  // 팔이 머리 위로 올라간 장면이 1.2초 안에 두 번 이상이면 서브.
-  // 코트를 표시했으면 베이스라인 뒤에 선 사람만 (코트 안의 스매시는 제외)
+  // 팔이 머리 위로 올라간 장면이 1.2초 안에 두 번 이상이거나, 한 번이라도 확실히 높으면 서브.
+  // (먼 쪽 선수는 작아서 한 번만 읽히는 일이 많음) 베이스라인 뒤에 선 사람만 (코트 안의 스매시는 제외)
   function findServes(lifts, sens, court) {
     const threshold = 0.5 - 0.06 * sens, need = sens >= 8 ? 1 : 2;
-    const up = lifts
-      .filter(([, people]) => people.some(([lift, x, y, torso]) => lift > threshold && (!court || behindBaseline(x, y, torso, court))))
-      .map(([t]) => t);
+    const up = [];
+    for (const [t, people] of lifts) {
+      const arms = people.filter(([lift, x, y, torso]) => lift > threshold && (!court || behindBaseline(x, y, torso, court)));
+      if (arms.length) up.push([t, arms.some(([lift]) => lift > threshold + 0.3)]);
+    }
     const serves = [];
     let lastUp = -100;
-    for (let i = 0; i < up.length; i++) {
-      const cluster = up.filter((t) => t >= up[i] && t - up[i] <= 1.2).length;
+    for (const [t, strong] of up) {
+      if (!strong && up.filter(([u]) => u >= t && u - t <= 1.2).length < need) continue;
       // 팔을 든 상태가 이어지는 동안은 한 번만 셈
-      if (cluster >= need && up[i] - lastUp > 3) serves.push(up[i]);
-      if (cluster >= need) lastUp = up[i];
+      if (t - lastUp > 3) serves.push(t);
+      lastUp = t;
     }
     return serves;
   }
@@ -127,5 +145,5 @@ const Serve = (() => {
     return out;
   }
 
-  return { capture, findServes, segments, armLift, behindBaseline };
+  return { capture, findServes, segments, armLift, behindBaseline, regions };
 })();

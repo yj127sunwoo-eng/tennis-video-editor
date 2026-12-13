@@ -13,7 +13,7 @@ let picking = null;
 function courtHelp() {
   $('courtHelp').textContent = picking ? `${picking.length + 1}/4 화면에서 ${COURT_STEPS[picking.length]}을 누르세요.`
     : state.court ? '코트 선 표시 완료: 베이스라인 뒤에서 팔을 든 동작만 서브로 봅니다.'
-    : '표시하지 않으면 스매시도 서브로 볼 수 있습니다. 서브 영상이 잘 보이는 장면에서 누르세요.';
+    : '코트가 잘 보이는 장면에서 누르세요. 표시해야 서브 분석이 시작됩니다.';
 }
 
 function drawCourt() {
@@ -45,7 +45,10 @@ function pickCourt(e) {
     localStorage.setItem(courtKey(), JSON.stringify(state.court));
     picking = null;
     $('courtCanvas').hidden = true;
+    state.pose = null; // 코트를 다시 표시하면 다시 분석
+    status(null);
     update();
+    if (state.auto) analyze();
   }
   courtHelp();
 }
@@ -103,6 +106,11 @@ async function load(file) {
 // 분석은 자동 편집에서만 (긴 영상은 시간이 걸림)
 async function analyze() {
   if (state.busy || !state.movie || analyzed()) return;
+  // 서브 분석은 코트 위치를 알아야 선수를 확대해서 볼 수 있음
+  if (state.source === 'serve' && !state.court) {
+    status('먼저 "📐 코트 선 표시"를 눌러 베이스라인 네 끝을 알려 주세요. 표시가 끝나면 분석을 시작합니다.');
+    return;
+  }
   state.busy = true;
   const source = state.source;
   // 분석 중에 휴대폰 화면이 꺼지면 작업이 멈출 수 있어 켜 둠
@@ -115,7 +123,7 @@ async function analyze() {
       $('scanCard').hidden = false;
       const scanner = source === 'serve' ? Serve : Motion;
       const result = await scanner.capture($('scan'), state.url, state.movie.duration,
-        (p) => status(`${source === 'serve' ? '서브 자세' : '화면'} 분석 중… ${Math.round(p * 100)}%`, p));
+        (p) => status(`${source === 'serve' ? '서브 자세' : '화면'} 분석 중… ${Math.round(p * 100)}%`, p), state.court);
       if (source === 'serve') { state.pose = result; state.motion = result.motion; }
       else state.motion = result;
     } else {
