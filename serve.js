@@ -18,7 +18,7 @@ const Serve = (() => {
       loading = null;
       console.error(e);
       throw new Error(location.protocol === 'file:'
-        ? '서브 자세 분석은 앱 주소(https)로 열었을 때만 됩니다.'
+        ? '서브 자세 분석은 index.html을 직접 열면 안 됩니다. "PC에서 실행" 파일이나 앱 주소로 열어 주세요.'
         : '자세 인식 도구를 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.');
     });
     return loading;

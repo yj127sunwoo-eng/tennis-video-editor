@@ -238,6 +238,7 @@ function render() {
     ? `원본 ${fmt(total)} → 편집본 약 ${fmt(kept)} (${active().length}개 구간, ${fmt(total - kept)} 삭제)`
     : state.auto ? (analyzed() ? (state.source === 'serve' ? '서브 자세를 찾지 못했습니다. 감도를 올리거나 "움직임 자동"을 써 보세요.' : '살릴 구간이 없습니다. 감도를 올려 주세요.') :'분석이 끝나면 살릴 구간이 여기에 나타납니다.') :'영상을 재생하면서 서브 때 "서브 시작", 점수가 나면 "랠리 끝"을 누르세요.';
   $('save').disabled = $('share').disabled = !active().length;
+  $('save').textContent = active().length ? '⬇️ 편집본 다운로드' : '다운로드할 구간이 아직 없습니다';
   draw();
 }
 
@@ -307,39 +308,26 @@ async function share() {
     await navigator.share({ files: [new File([blob], outputName(), { type: 'video/mp4' })] });
     msg.textContent = '';
   } catch (e) {
-    if (e.name !== 'AbortError') { console.error(e); msg.textContent = '공유할 수 없습니다. "편집본 저장"을 눌러 주세요.'; }
+    if (e.name !== 'AbortError') { console.error(e); msg.textContent = '공유할 수 없습니다. "편집본 다운로드"를 눌러 주세요.'; }
   }
 }
 
-async function save() {
-  const name = outputName();
+let lastUrl = null;
+// 누르면 바로 브라우저의 다운로드 폴더에 저장 (원본은 그대로)
+function save() {
   const msg = $('saveMsg');
-  $('save').disabled = true;
   try {
-    let handle = null;
-    if (window.showSaveFilePicker && !isPhone) {
-      handle = await showSaveFilePicker({ suggestedName: name, types: [{ description: 'MP4 영상', accept: { 'video/mp4': ['.mp4'] } }] });
-      // 원본 위에 덮어쓰면 원본이 사라지므로 막음
-      const target = await handle.getFile();
-      const src = state.movie.file;
-      if (target.name === src.name && target.size === src.size && target.lastModified === src.lastModified) {
-        throw new Error('원본 파일에는 저장할 수 없습니다. 다른 이름을 골라 주세요.');
-      }
-    }
-    msg.textContent = '저장 중… 창을 닫지 마세요.';
+    const name = outputName();
     const { blob, duration } = MP4.cut(state.movie, merged());
-    if (handle) await blob.stream().pipeTo(await handle.createWritable());
-    else {
-      const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: name });
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 600000);
-    }
-    msg.textContent = `완료! 편집본 길이 ${fmt(duration)}` + (handle ? '' : ' (다운로드 폴더 확인)');
+    if (lastUrl) URL.revokeObjectURL(lastUrl);
+    lastUrl = URL.createObjectURL(blob);
+    const link = Object.assign(document.createElement('a'), { href: lastUrl, download: name, textContent: '안 받아졌으면 여기를 누르세요' });
+    link.click();
+    msg.textContent = `다운로드를 시작했습니다: ${name} (길이 ${fmt(duration)}) · `;
+    msg.append(link);
   } catch (e) {
-    if (e.name === 'AbortError') msg.textContent = '';
-    else { console.error(e); msg.textContent = '저장 실패: ' + e.message; }
-  } finally {
-    $('save').disabled = !active().length;
+    console.error(e);
+    msg.textContent = '다운로드 실패: ' + e.message;
   }
 }
 

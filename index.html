@@ -38,6 +38,10 @@
   .seg span { min-width: 210px; }
   .seg button { padding: 3px 8px; font-size: 12px; }
   .error { color: #ff9b8a; }
+  #downloadBar { position: sticky; bottom: 0; z-index: 5; display: grid; gap: 6px; padding: 10px 0 calc(10px + env(safe-area-inset-bottom)); background: #12181b; border-top: 1px solid #2b383e; }
+  #saveMsg { font-size: 14px; text-align: center; }
+  #saveMsg:empty { display: none; }
+  #saveMsg a { color: #c6e83b; }
   .modes, .marks { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
   .modes { grid-template-columns: repeat(2, 1fr); }
   #scan { max-height: 30vh; margin-bottom: 8px; }
@@ -125,11 +129,12 @@
     <div class="card">
       <div id="summary"></div>
       <div id="list"></div>
-      <div class="row">
-        <button id="save" class="primary">✂️ 편집본 저장</button>
-        <button id="share" hidden>📤 공유 · 사진첩에 저장</button>
-        <span id="saveMsg"></span>
-      </div>
+    </div>
+
+    <div id="downloadBar">
+      <button id="save" class="primary">⬇️ 편집본 다운로드</button>
+      <button id="share" hidden>📤 공유 · 사진첩에 저장</button>
+      <div id="saveMsg"></div>
     </div>
   </section>
 </main>
