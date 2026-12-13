@@ -1,8 +1,54 @@
 'use strict';
 const $ = (id) => document.getElementById(id);
 const video = $('video');
-const state = { movie: null, db: null, hits: [], segments: [], markFrom: null, url: null, busy: false, auto: false };
+const state = { movie: null, db: null, hits: [], segments: [], markFrom: null, url: null, busy: false, auto: true, source: 'serve', motion: null, pose: null };
+const analyzed = () => ({ serve: state.pose, video: state.motion, sound: state.db })[state.source];
 const SERVE_LEAD = 2; // 서브 버튼을 누른 시점보다 2초 앞부터 살림
+
+// 코트 네 모서리를 눌러 베이스라인 위치를 알려줌 (영상별로 저장)
+const COURT_STEPS = ['가까운 쪽 베이스라인의 왼쪽 끝', '가까운 쪽 베이스라인의 오른쪽 끝', '먼 쪽 베이스라인의 왼쪽 끝', '먼 쪽 베이스라인의 오른쪽 끝'];
+const courtKey = () => `court:${state.movie.file.name}:${state.movie.file.size}`;
+let picking = null;
+
+function courtHelp() {
+  $('courtHelp').textContent = picking ? `${picking.length + 1}/4 화면에서 ${COURT_STEPS[picking.length]}을 누르세요.`
+    : state.court ? '코트 선 표시 완료: 베이스라인 뒤에서 팔을 든 동작만 서브로 봅니다.'
+    : '표시하지 않으면 스매시도 서브로 볼 수 있습니다. 서브 영상이 잘 보이는 장면에서 누르세요.';
+}
+
+function drawCourt() {
+  const c = $('courtCanvas'), g = c.getContext('2d');
+  c.width = video.videoWidth; c.height = video.videoHeight;
+  g.drawImage(video, 0, 0);
+  const r = Math.max(5, c.width / 100);
+  g.fillStyle = g.strokeStyle = '#ff2d55'; g.lineWidth = r / 2;
+  picking.forEach(([x, y], i) => {
+    g.beginPath(); g.arc(x * c.width, y * c.height, r, 0, 7); g.fill();
+    if (i % 2) { g.beginPath(); g.moveTo(picking[i - 1][0] * c.width, picking[i - 1][1] * c.height); g.lineTo(x * c.width, y * c.height); g.stroke(); }
+  });
+}
+
+function startCourt() {
+  video.pause();
+  picking = [];
+  $('courtCanvas').hidden = false;
+  drawCourt();
+  courtHelp();
+}
+
+function pickCourt(e) {
+  const r = e.currentTarget.getBoundingClientRect();
+  picking.push([(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]);
+  drawCourt();
+  if (picking.length === 4) {
+    state.court = { points: picking, aspect: video.videoWidth / video.videoHeight };
+    localStorage.setItem(courtKey(), JSON.stringify(state.court));
+    picking = null;
+    $('courtCanvas').hidden = true;
+    update();
+  }
+  courtHelp();
+}
 
 // 직접 표시한 구간은 영상별로 저장해 두어, 앱이 꺼져도 이어서 작업할 수 있게 함
 const storeKey = () => `marks:${state.movie.file.name}:${state.movie.file.size}`;
@@ -28,7 +74,7 @@ async function load(file) {
   if (state.busy) return;
   state.busy = true;
   $('editor').hidden = true;
-  Object.assign(state, { movie: null, db: null, hits: [], segments: [] });
+  Object.assign(state, { movie: null, db: null, motion: null, pose: null, hits: [], segments: [] });
   setMark(null);
   $('saveMsg').textContent = '';
   try {
@@ -38,6 +84,10 @@ async function load(file) {
     video.src = state.url = URL.createObjectURL(file);
     video.playbackRate = video.defaultPlaybackRate;
     state.segments = JSON.parse(localStorage.getItem(storeKey()) || '[]');
+    state.court = JSON.parse(localStorage.getItem(courtKey()) || 'null');
+    picking = null;
+    $('courtCanvas').hidden = true;
+    courtHelp();
     $('editor').hidden = false;
     status(null);
     update();
@@ -50,34 +100,57 @@ async function load(file) {
   if (state.auto && state.movie) analyze();
 }
 
-// 소리 분석은 자동 편집을 고른 경우에만 (긴 영상은 시간이 걸림)
+// 분석은 자동 편집에서만 (긴 영상은 시간이 걸림)
 async function analyze() {
-  if (state.busy || !state.movie || state.db) return;
+  if (state.busy || !state.movie || analyzed()) return;
   state.busy = true;
+  const source = state.source;
   // 분석 중에 휴대폰 화면이 꺼지면 작업이 멈출 수 있어 켜 둠
   const lock = await navigator.wakeLock?.request('screen').catch(() => null);
+  let ok = false;
   try {
-    state.db = await Detect.envelope(state.movie, (p) => status(`타구음 분석 중… ${Math.round(p * 100)}%`, p));
+    if (source !== 'sound') {
+      if (!Motion.supported()) throw new Error('이 브라우저는 화면 분석을 지원하지 않습니다.');
+      if (source === 'serve') status('자세 인식 도구를 불러오는 중… (처음에는 약 25MB를 받습니다)', 0);
+      $('scanCard').hidden = false;
+      const scanner = source === 'serve' ? Serve : Motion;
+      const result = await scanner.capture($('scan'), state.url, state.movie.duration,
+        (p) => status(`${source === 'serve' ? '서브 자세' : '화면'} 분석 중… ${Math.round(p * 100)}%`, p));
+      if (source === 'serve') { state.pose = result; state.motion = result.motion; }
+      else state.motion = result;
+    } else {
+      state.db = await Detect.envelope(state.movie, (p) => status(`타구음 분석 중… ${Math.round(p * 100)}%`, p));
+    }
+    ok = true;
     status(null);
     update();
   } catch (e) {
     console.error(e);
-    status(e.message + ' "보면서 직접 편집"을 사용해 주세요.', null, true);
+    status(e.message + ' 다른 편집 방식을 사용해 주세요.', null, true);
   } finally {
+    $('scanCard').hidden = true;
     state.busy = false;
     lock?.release().catch(() => {});
   }
+  // 분석 중에 방식을 바꿨다면 이어서 분석
+  if (state.auto && (ok || state.source !== source)) analyze();
 }
 
-function setMode(auto) {
-  if (state.busy) return;
-  state.auto = auto;
-  $('modeAuto').className = auto ? 'on' : '';
-  $('modeManual').className = auto ? '' : 'on';
-  $('autoSettings').hidden = !auto;
+function setMode(mode) {
+  // 분석 중에도 직접 편집으로 바꿀 수 있음
+  state.auto = mode !== 'manual';
+  if (state.auto) state.source = mode;
+  $('skip').checked = state.auto;
+  $('modeServe').className = mode === 'serve' ? 'on' : '';
+  $('modeAuto').className = mode === 'video' ? 'on' : '';
+  $('modeSound').className = mode === 'sound' ? 'on' : '';
+  $('modeManual').className = mode === 'manual' ? 'on' : '';
+  $('autoSettings').hidden = !state.auto;
+  $('hitsRow').hidden = mode !== 'sound';
+  $('courtCard').hidden = mode !== 'serve';
   status(null);
   update();
-  if (auto) analyze();
+  if (state.auto) analyze();
 }
 
 function setMark(time) {
@@ -112,9 +185,15 @@ function update() {
   $('vPost').textContent = o.post + '초';
   $('vHits').textContent = o.minHits + '회';
   if (!state.movie) return;
-  state.hits = state.auto && state.db ? Detect.findHits(state.db, 33 - o.sens * 3) : [];
+  state.hits = state.auto && state.source === 'sound' && state.db ? Detect.findHits(state.db, 33 - o.sens * 3) : [];
+  const serving = state.auto && state.source === 'serve' && state.pose;
+  if (serving) state.hits = Serve.findServes(state.pose.lifts, o.sens, state.court);
   const manual = state.segments.filter((s) => s.manual);
-  const auto = Detect.segments(state.hits, state.movie.duration, o)
+  const found = !state.auto ? []
+    : state.source === 'serve' ? (serving ? Serve.segments(state.pose, state.hits, state.movie.duration, o) : [])
+    : state.source === 'sound' ? Detect.segments(state.hits, state.movie.duration, o)
+    : state.motion ? Motion.segments(state.motion, state.movie.duration, o) : [];
+  const auto = found
     .filter((a) => !manual.some((m) => a.start < m.end && m.start < a.end))
     .map((a) => ({ ...a, on: true }));
   state.segments = [...auto, ...manual].sort((a, b) => a.start - b.start);
@@ -130,7 +209,7 @@ function render() {
     const check = Object.assign(document.createElement('input'), { type: 'checkbox', checked: seg.on });
     check.onchange = () => { seg.on = check.checked; seg.manual = true; remember(); render(); };
     const label = document.createElement('span');
-    label.textContent = `${i + 1}. ${fmt(seg.start)} ~ ${fmt(seg.end)} (${(seg.end - seg.start).toFixed(1)}초${seg.hits ? `, 타구 ${seg.hits}` : ', 직접 추가'})`;
+    label.textContent = `${i + 1}. ${fmt(seg.start)} ~ ${fmt(seg.end)} (${(seg.end - seg.start).toFixed(1)}초${seg.hits ? `, 타구 ${seg.hits}` : seg.manual ? ', 직접 추가' : ''})`;
     row.append(check, label);
     const button = (text, fn) => {
       const b = document.createElement('button');
@@ -157,7 +236,7 @@ function render() {
   const kept = merged().reduce((n, s) => n + s.end - s.start, 0);
   $('summary').textContent = active().length
     ? `원본 ${fmt(total)} → 편집본 약 ${fmt(kept)} (${active().length}개 구간, ${fmt(total - kept)} 삭제)`
-    : state.auto ? '살릴 구간이 없습니다. 감도를 올려 주세요.' : '영상을 재생하면서 서브 때 "서브 시작", 점수가 나면 "랠리 끝"을 누르세요.';
+    : state.auto ? (analyzed() ? (state.source === 'serve' ? '서브 자세를 찾지 못했습니다. 감도를 올리거나 "움직임 자동"을 써 보세요.' : '살릴 구간이 없습니다. 감도를 올려 주세요.') :'분석이 끝나면 살릴 구간이 여기에 나타납니다.') :'영상을 재생하면서 서브 때 "서브 시작", 점수가 나면 "랠리 끝"을 누르세요.';
   $('save').disabled = $('share').disabled = !active().length;
   draw();
 }
@@ -179,7 +258,14 @@ function draw() {
   const g = c.getContext('2d'), w = c.width, h = c.height, dur = state.movie.duration;
   g.fillStyle = 'rgba(198,232,59,.28)';
   for (const s of active()) g.fillRect(s.start / dur * w, 0, Math.max(1, (s.end - s.start) / dur * w), h);
-  if (state.db) {
+  if (state.auto && state.source !== 'sound' && state.motion) {
+    g.fillStyle = '#5f7a85';
+    const top = state.motion.reduce((a, b) => Math.max(a, b), 0.001);
+    for (let x = 0; x < w; x++) {
+      const bar = state.motion[Math.floor(x / w * state.motion.length)] / top * h;
+      g.fillRect(x, h - bar, 1, bar);
+    }
+  } else if (state.db) {
     g.fillStyle = '#5f7a85';
     for (let x = 0; x < w; x++) {
       let peak = -70;
@@ -287,6 +373,10 @@ $('speed').onclick = () => {
   video.playbackRate = video.defaultPlaybackRate = rate;
   $('speed').textContent = `재생 속도 ${rate}배`;
 };
-$('modeManual').onclick = () => setMode(false);
-$('modeAuto').onclick = () => setMode(true);
+$('modeManual').onclick = () => setMode('manual');
+$('courtStart').onclick = startCourt;
+$('courtCanvas').onclick = pickCourt;
+$('modeServe').onclick = () => setMode('serve');
+$('modeAuto').onclick = () => setMode('video');
+$('modeSound').onclick = () => setMode('sound');
 update();
