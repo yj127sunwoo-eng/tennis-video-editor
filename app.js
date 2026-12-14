@@ -12,7 +12,7 @@ let picking = null;
 
 function courtHelp() {
   $('courtHelp').textContent = picking ? `${picking.length + 1}/4 화면에서 ${COURT_STEPS[picking.length]}을 누르세요.`
-    : state.court ? '코트 선 표시 완료: 베이스라인 뒤에서 팔을 든 동작만 서브로 봅니다.'
+    : state.court ? '코트 선 표시 완료. 먼 쪽 선수의 토스와 스윙을 확대해 보고 자세, 움직임, 타구음을 함께 확인합니다.'
     : '코트가 잘 보이는 장면에서 누르세요. 표시해야 서브 분석이 시작됩니다.';
 }
 
@@ -108,7 +108,7 @@ async function analyze() {
   if (state.busy || !state.movie || analyzed()) return;
   // 서브 분석은 코트 위치를 알아야 선수를 확대해서 볼 수 있음
   if (state.source === 'serve' && !state.court) {
-    status('먼저 "📐 코트 선 표시"를 눌러 베이스라인 네 끝을 알려 주세요. 표시가 끝나면 분석을 시작합니다.');
+    status('먼저 "코트 선 표시"를 눌러 베이스라인 네 끝을 알려 주세요. 표시가 끝나면 분석을 시작합니다.');
     return;
   }
   state.busy = true;
@@ -119,18 +119,29 @@ async function analyze() {
   try {
     if (source !== 'sound') {
       if (!Motion.supported()) throw new Error('이 브라우저는 화면 분석을 지원하지 않습니다.');
-      if (source === 'serve') status('자세 인식 도구를 불러오는 중… (처음에는 약 25MB를 받습니다)', 0);
+      if (source === 'serve') {
+        if (state.movie.audio && !state.db) {
+          try {
+            state.db = await Detect.envelope(state.movie, p =>
+              status(`타구음 분석 중… ${Math.round(p * 100)}%`, p * 0.1));
+          } catch (error) {
+            console.warn('소리 분석을 건너뜁니다.', error);
+          }
+        }
+        status('자세 인식 도구를 불러오는 중…', 0.1);
+      }
       $('scanCard').hidden = false;
       const scanner = source === 'serve' ? Serve : Motion;
       const result = await scanner.capture($('scan'), state.url, state.movie.duration,
-        (p) => status(`${source === 'serve' ? '서브 자세' : '화면'} 분석 중… ${Math.round(p * 100)}%`, p), state.court);
+        (p) => status(`${source === 'serve' ? '자세와 움직임' : '화면'} 분석 중… ${Math.round(p * 100)}%`,
+          source === 'serve' ? 0.1 + p * 0.9 : p), state.court);
       if (source === 'serve') { state.pose = result; state.motion = result.motion; }
       else state.motion = result;
     } else {
       state.db = await Detect.envelope(state.movie, (p) => status(`타구음 분석 중… ${Math.round(p * 100)}%`, p));
     }
     ok = true;
-    status(null);
+    status(source === 'serve' && !state.db ? '소리를 분석할 수 없어 자세와 움직임만 사용했습니다.' : null);
     update();
   } catch (e) {
     console.error(e);
@@ -198,7 +209,7 @@ function update() {
   if (serving) state.hits = Serve.findServes(state.pose.lifts, o.sens, state.court);
   const manual = state.segments.filter((s) => s.manual);
   const found = !state.auto ? []
-    : state.source === 'serve' ? (serving ? Serve.segments(state.pose, state.hits, state.movie.duration, o) : [])
+    : state.source === 'serve' ? (serving ? Serve.combined(state.pose, state.hits, state.db, state.movie.duration, o) : [])
     : state.source === 'sound' ? Detect.segments(state.hits, state.movie.duration, o)
     : state.motion ? Motion.segments(state.motion, state.movie.duration, o) : [];
   const auto = found
@@ -244,9 +255,9 @@ function render() {
   const kept = merged().reduce((n, s) => n + s.end - s.start, 0);
   $('summary').textContent = active().length
     ? `원본 ${fmt(total)} → 편집본 약 ${fmt(kept)} (${active().length}개 구간, ${fmt(total - kept)} 삭제)`
-    : state.auto ? (analyzed() ? (state.source === 'serve' ? '서브 자세를 찾지 못했습니다. 감도를 올리거나 "움직임 자동"을 써 보세요.' : '살릴 구간이 없습니다. 감도를 올려 주세요.') :'분석이 끝나면 살릴 구간이 여기에 나타납니다.') :'영상을 재생하면서 서브 때 "서브 시작", 점수가 나면 "랠리 끝"을 누르세요.';
+    : state.auto ? (analyzed() ? (state.source === 'serve' ? '경기 구간을 찾지 못했습니다. 감도를 올리거나 "움직임 자동"을 써 보세요.' : '살릴 구간이 없습니다. 감도를 올려 주세요.') :'분석이 끝나면 살릴 구간이 여기에 나타납니다.') :'영상을 재생하면서 서브 때 "서브 시작", 점수가 나면 "랠리 끝"을 누르세요.';
   $('save').disabled = $('share').disabled = !active().length;
-  $('save').textContent = active().length ? '⬇️ 편집본 다운로드' : '다운로드할 구간이 아직 없습니다';
+  $('save').textContent = active().length ? '편집본 다운로드' : '다운로드할 구간이 아직 없습니다';
   draw();
 }
 
@@ -376,3 +387,5 @@ $('modeServe').onclick = () => setMode('serve');
 $('modeAuto').onclick = () => setMode('video');
 $('modeSound').onclick = () => setMode('sound');
 update();
+
+

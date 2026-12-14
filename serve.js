@@ -75,40 +75,110 @@ const Serve = (() => {
     return out;
   }
 
+  // 먼 베이스라인을 수평으로 맞춘 뒤 머리 위와 몸통 높이의 변화를 따로 잰다.
+  // 단식/복식 코트 폭에 따른 선수 키 차이를 감안해 두 높이를 넓게 잡는다.
+  function farTracker(court) {
+    const [a,b] = court.points.slice(2);
+    const dx = (b[0]-a[0])*court.aspect, dy = b[1]-a[1];
+    const span = Math.hypot(dx,dy);
+    if (span < 0.03) return () => null;
+    const canvas = Object.assign(document.createElement('canvas'),{width:288,height:80});
+    const ctx = canvas.getContext('2d',{willReadFrequently:true});
+    let prev;
+    return el => {
+      const k = 240 / (span * el.videoHeight);
+      ctx.setTransform(1,0,0,1,24,72);
+      ctx.rotate(-Math.atan2(dy,dx));
+      ctx.scale(k,k);
+      ctx.translate(-a[0]*el.videoWidth,-a[1]*el.videoHeight);
+      ctx.drawImage(el,0,0);
+      const pixels = ctx.getImageData(0,0,288,80).data;
+      const bands = new Uint16Array(72);
+      if (prev) {
+        for (let y=2;y<66;y++) for(let x=0;x<288;x++) {
+          const i=(y*288+x)*4;
+          if (Math.abs(pixels[i+1]-prev[i+1])>23) bands[(y<24?0:y<36?24:48)+Math.floor(x/12)]++;
+        }
+      }
+      prev=pixels;
+      let peak=0, position=12, total=0;
+      for (let i=1;i<23;i++) {
+        const count = j => bands[j-1]+bands[j]+bands[j+1];
+        const top=count(i), head=count(i+24), body=count(i+48);
+        total+=bands[i];
+        const score=Math.min(top,head*2,body);
+        if (score>peak) { peak=score; position=i; }
+      }
+      return [peak,position,total];
+    };
+  }
+
   // 화면을 훑으며 움직임과 팔 높이를 함께 기록
   async function capture(video, url, duration, onProgress, court) {
     const model = await loadModel();
     const canvas = document.createElement('canvas');
     const g = canvas.getContext('2d');
     const lifts = [];
+    const far = [], track = farTracker(court);
     let spent = 0.5; // 첫 분석은 오래 걸리므로 천천히 시작해야 앞부분 서브를 놓치지 않음
     const views = regions(court);
-    // 평소에는 네 영역 중 둘씩 번갈아, 팔이 올라가면 1.5초 동안 모두 확인
-    let turn = 0, closeUntil = -1;
-    const inspect = (el, t) => {
+    let turn = 0, calls = 0, lastPose = -1, lastRegion = -1, followUntil = -1;
+    const inspect = (el, t, changes, width, height) => {
       const begin = performance.now();
       const people = []; // [팔 높이, 발 x, 발 y, 몸통 길이] — 좌표는 전체 화면 기준
       turn++;
-      // 가까운 쪽 하나 + 먼 쪽 하나씩 (0,2 → 1,3)
-      for (const [x, y, w, h] of t < closeUntil ? views : [views[turn % 2], views[2 + (turn % 2)]]) {
-        const sw = el.videoWidth * w, sh = el.videoHeight * h, scale = Math.min(3, 960 / sw);
-        canvas.width = Math.round(sw * scale); canvas.height = Math.round(sh * scale);
+      const signal = track(el);
+      if (signal) far.push([t,...signal]);
+      // 머리 위 움직임이 보인 곳은 좌우 순서와 관계없이 더 좁게 확대한다.
+      let focus;
+      if (signal && signal[0] >= 5 && signal[2] < 180) {
+        const [a,b] = court.points.slice(2);
+        const f = (signal[1]+0.5-2)/20;
+        const w = Math.min(0.6,Math.abs(b[0]-a[0])*0.43+0.01);
+        const h = Math.min(0.7,w*court.aspect*0.85);
+        const x=a[0]+f*(b[0]-a[0]), y=a[1]+f*(b[1]-a[1]);
+        focus=[Math.max(0,Math.min(1-w,x-w/2)),Math.max(0,Math.min(1-h,y-h*0.8)),w,h];
+      }
+      // 이미 계산한 화면 차이에서 가까운 선수의 머리 높이 움직임을 찾는다.
+      const activity = ([x,y,w,h]) => {
+        let n = 0;
+        const end = Math.min(width, Math.ceil((x+w)*width));
+        for (let row=Math.floor((y+h*0.09)*height); row<(y+h*0.43)*height; row++)
+          for (let col=Math.floor(x*width); col<end; col++) n+=changes[row*width+col];
+        return n;
+      };
+      const left = activity(views[0]), right = activity(views[1]);
+      const near = left === right ? turn % 2 : Number(right > left);
+      // 먼 쪽 추적과 움직임 분석은 매번 유지하고 비싼 자세 분석만 한 영역으로 제한한다.
+      const distant = focus && signal[1]>=3 && signal[1]<=20;
+      const region = distant && (turn%2 || Math.max(left,right)<6) ? (signal[1]<12 ? 2 : 3) :
+        Math.max(left,right)>=6 ? near : t-lastPose>=0.75 ? turn%4 : -1;
+      // 팔이 올라가기 시작하면 같은 쪽도 바로 다시 본다.
+      if (region >= 0 && (t-lastPose>=0.45 || t<followUntil || (region!==lastRegion && region>=2 && signal?.[0]>=35))) {
+        const target = region>=2 && distant ? focus : views[region];
+        lastRegion = region;
+        lastPose = t;
+        calls++;
+        const [x,y,w,h] = target;
+        const sw = el.videoWidth * w, sh = el.videoHeight * h, scale = Math.min(3, 640 / sw);
+        if (canvas.width !== Math.round(sw*scale)) canvas.width = Math.round(sw*scale);
+        if (canvas.height !== Math.round(sh*scale)) canvas.height = Math.round(sh*scale);
         g.drawImage(el, el.videoWidth * x, el.videoHeight * y, sw, sh, 0, 0, canvas.width, canvas.height);
         for (const person of model.detect(canvas).landmarks) {
           const lift = armLift(person);
           if (lift <= -1) continue;
+          if (lift > 0) followUntil = t+0.65;
           const [fx, fy, torso] = footOf(person);
           people.push([lift, x + fx * w, y + fy * h, torso * h]);
         }
       }
-      if (people.some(([lift]) => lift > 0)) closeUntil = t + 1.5;
       lifts.push([t, people]);
       spent = spent * 0.8 + 0.2 * (performance.now() - begin) / 1000;
     };
     // 분석 속도에 맞춰 재생 속도를 조절해야 장면을 건너뛰지 않음
-    const rate = () => Math.min(8, Math.max(0.5, STEP / spent));
+    const rate = () => Math.min(10.5, Math.max(0.5, STEP / spent));
     const motion = await Motion.capture(video, url, duration, onProgress, { step: STEP, inspect, rate });
-    return { lifts, motion };
+    return { lifts, motion, far, calls };
   }
 
   // 팔이 머리 위로 올라간 장면이 1.2초 안에 두 번 이상이거나, 한 번이라도 확실히 높으면 서브.
@@ -145,5 +215,124 @@ const Serve = (() => {
     return out;
   }
 
-  return { capture, findServes, segments, armLift, behindBaseline, regions };
+  // 먼 쪽 토스 뒤 같은 자리에서 스윙이 커지는지 확인한다.
+  // 카메라 앞을 지나가는 사람처럼 넓고 오래 이어지는 변화는 제외한다.
+  function farServes({far = [], motion}, sens) {
+    const result = [];
+    if (!far.length || !motion.length) return result;
+    const sorted = Float32Array.from(motion).sort();
+    const quiet = sorted[Math.floor(sorted.length * 0.3)];
+    const threshold = 25 - 2 * sens;
+    for (let i=0; i<far.length; i++) {
+      const [t, peak, x, total] = far[i];
+      if (peak < threshold || peak > 100 || total > 140 || x < 3 || x > 20) continue;
+      if (t - (result.at(-1) ?? -10) < 3.5) continue;
+      const k = Math.floor(t / Motion.BIN);
+      if (Math.min(...motion.subarray(Math.max(0,k-2), k+1)) > quiet) continue;
+      // 실제 토스는 작은 변화로 시작해 짧게 커졌다가 다시 사라진다.
+      let toss = null, count = 1, blocked = false;
+      for (let j=i-1; j>=0 && t-far[j][0]<=1.9; j--) {
+        const [u,p,pos,sum] = far[j];
+        if (Math.abs(pos-x)>2) continue;
+        if (sum>155 || p>100 || (t-u>1.35 && p>=threshold)) blocked=true;
+        if (t-u<=1.3 && p>=4) {
+          count++;
+          // 빠른 재생에서는 짧은 스윙의 최고점이 두 프레임 사이에 올 수 있다.
+          if (t-u>=0.4 && p<=Math.min(28,peak) && (p<=peak*0.85 || count>=3)) toss=u;
+        }
+      }
+      if (toss === null || blocked || (count<3 && peak<40)) continue;
+      let settled = false;
+      for (let j=i+1; j<far.length && far[j][0]-t<=1.2; j++) {
+        const [,p,pos,sum] = far[j];
+        if (Math.abs(pos-x)>2 || p<6) { settled=true; break; }
+        if (p>115 || sum>170) break;
+      }
+      if (settled) result.push(toss);
+    }
+    return result;
+  }
+
+  // 서브 자세가 보이지 않아도 연속 타구나 움직임을 동반한 강한 타구를 살린다.
+  function combined(data, serves, db, duration, options) {
+    const { sens, maxGap, pre, post } = options;
+    const starts = [...serves,...farServes(data,sens)].sort((a,b)=>a-b);
+    const raw = db ? Detect.findHits(db, 33 - 2 * sens) : [];
+    // 소리로 랠리를 이어갈 수 있으면 걸어 다니는 동작만으로 구간이 길어지지 않게 한다.
+    const pose = segments(data, starts, duration, raw.length ? {...options, maxGap: Math.min(maxGap, 2)} : options);
+
+    // 녹음 크기가 영상마다 달라서 이 영상의 타구 후보를 기준으로 작은 잡음을 걸러낸다.
+    const level = t => db[Math.round(t / Detect.HOP)];
+    const levels = raw.map(level).sort((a,b) => a-b);
+    const floor = levels.length < 30 ? -Infinity : levels[Math.floor(levels.length * 0.3)] - 1;
+    const hits = raw.filter(t => level(t) >= floor);
+    if (!hits.length) return pose;
+
+    const sorted = Float32Array.from(data.motion).sort();
+    const quiet = sorted[Math.floor(sorted.length * 0.2)];
+    const active = sorted[Math.floor(sorted.length * 0.8)];
+    const moving = t => {
+      const i = Math.floor(t / Motion.BIN);
+      const nearby = data.motion.subarray(Math.max(0, i - 1), i + 6);
+      return Math.max(...nearby) > quiet + Math.max(0.001, (active - quiet) * 0.5);
+    };
+    const strong = new Set(Detect.findHits(db, 37 - 2 * sens));
+    const softer = Detect.findHits(db, 28 - 2 * sens);
+    const groups = [];
+    for (const t of hits) {
+      const g = groups[groups.length - 1];
+      if (g && t - g[g.length - 1] <= Math.min(maxGap, 2.6)) g.push(t);
+      else groups.push([t]);
+    }
+    const candidates = [...pose];
+    let cursor = 0;
+    let lastAccepted = -Infinity;
+    for (const g of groups) {
+      // 큰 타구 전 준비 중 공을 튀기거나 걷는 소리가 오래 붙지 않게 한다.
+      const firstStrike = g.findIndex(t => level(t) >= floor + 10);
+      if (firstStrike > 0 && g[firstStrike] - g[firstStrike-1] > 1.6) g.splice(0,firstStrike);
+      const moves = g.some(moving);
+      const loud = g.some(t => strong.has(t));
+      // 조용히 기다리다가 타구와 함께 움직이기 시작하면 단발 서브도 보존.
+      const i = Math.floor(g[0] / Motion.BIN);
+      const before = data.motion.subarray(Math.max(0, i - 3), i);
+      const after = data.motion.subarray(i, i + 4);
+      const onset = before.length >= 2 && Math.max(...before) <= quiet * 1.25 &&
+        Math.max(...after) > Math.max(...before) + Math.max(0.002, (active - quiet) * 0.3);
+      // 첫 타구 뒤 멀리서 온 약한 리턴이 이어지면 시작을 자르지 않는다.
+      while (cursor < softer.length && softer[cursor] <= g[0] + 0.25) cursor++;
+      const reply = softer[cursor] - g[0] <= Math.min(1.8, maxGap);
+      const acceleration = before.length && Math.min(...before) < (active+quiet)/2 &&
+        Math.max(...after) > active;
+      const single = moves && ((loud && level(g[0]) >= floor + 6) || (reply && acceleration));
+      // 움직임이 작아져도 휴식 기준 안에 두 타구가 이어지면 랠리 끝을 보존한다.
+      const continuation = g.length>=2 && g[0]-lastAccepted<=maxGap;
+      if (g.length === 1 ? !single && !onset : !moves && !loud && !continuation) continue;
+      lastAccepted = g[g.length-1];
+      // 마지막에 약한 소리가 나고 선수가 계속 움직이면 한 타구 더 포함한다.
+      let last = g[g.length - 1];
+      while (cursor < softer.length && softer[cursor] <= last + 0.25) cursor++;
+      const tailLimit = last + Math.min(maxGap, 3);
+      for (let j = cursor; softer[j] <= tailLimit; j++) {
+        if (moving(softer[j])) last = softer[j];
+      }
+      // 토스부터 첫 타구까지, 마지막 타구부터 공이 떨어질 때까지의 시간도 포함.
+      candidates.push({
+        start: Math.max(0, g[0] - pre - 1.5),
+        end: Math.min(duration, last + post + 1),
+      });
+    }
+    const out = [];
+    for (const range of candidates.sort((a,b) => a.start - b.start)) {
+      const prev = out[out.length - 1];
+      if (prev && range.start <= prev.end) prev.end = Math.max(prev.end, range.end);
+      else out.push(range);
+    }
+    return out;
+  }
+
+  return { capture, findServes, farServes, segments, combined, armLift, behindBaseline, regions };
 })();
+
+
+

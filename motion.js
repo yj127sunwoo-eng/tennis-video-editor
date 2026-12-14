@@ -11,22 +11,28 @@ const Motion = (() => {
     const g = canvas.getContext('2d', { willReadFrequently: true });
     const sum = new Float64Array(Math.ceil(duration / BIN)), count = new Uint32Array(sum.length);
     let prev = null, last = -1;
+    const changes = inspect ? new Uint8Array(W * H) : null;
+    const gray = new Float32Array(W * H);
 
     function look(t) {
       g.drawImage(video, 0, 0, W, H);
       const px = g.getImageData(0, 0, W, H).data;
-      const gray = new Float32Array(W * H);
       let mean = 0;
       for (let i = 0; i < gray.length; i++) mean += gray[i] = 0.3 * px[i * 4] + 0.59 * px[i * 4 + 1] + 0.11 * px[i * 4 + 2];
       mean /= gray.length;
       for (let i = 0; i < gray.length; i++) gray[i] -= mean; // 밝기 변화(구름, 노출)는 무시
       if (prev) {
         let moved = 0;
-        for (let i = 0; i < gray.length; i++) if (Math.abs(gray[i] - prev[i]) > 18) moved++;
+        for (let i = 0; i < gray.length; i++) {
+          const changed = Math.abs(gray[i] - prev[i]) > 18;
+          if (changes) changes[i] = +changed;
+          if (changed) moved++;
+        }
         const k = Math.min(sum.length - 1, Math.floor(t / BIN));
         sum[k] += moved / gray.length; count[k]++;
       }
-      prev = gray; last = t;
+      else prev = new Float32Array(gray.length);
+      prev.set(gray); last = t;
     }
 
     return new Promise((resolve, reject) => {
@@ -42,8 +48,9 @@ const Motion = (() => {
         if (meta.mediaTime - last >= step - 0.01) {
           look(meta.mediaTime);
           if (inspect) {
-            try { inspect(video, meta.mediaTime); } catch (e) { return finish(reject, e); }
-            video.playbackRate = rate();
+            try { inspect(video, meta.mediaTime, changes, W, H); } catch (e) { return finish(reject, e); }
+            const speed = rate();
+            if (video.playbackRate !== speed) video.playbackRate = speed;
           }
           onProgress(Math.min(1, meta.mediaTime / duration));
         }

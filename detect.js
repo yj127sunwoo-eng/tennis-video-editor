@@ -53,13 +53,18 @@ const Detect = (() => {
     };
   }
 
-  // 연속한 샘플은 한 번에 읽기
+  // 영상과 소리가 번갈아 저장된 파일도 가까운 샘플을 묶어 읽는다.
   async function forEachSample(file, samples, fn) {
     let i = 0;
     while (i < samples.length) {
       let j = i + 1, end = samples[i].offset + samples[i].size;
-      while (j < samples.length && samples[j].offset === end && end - samples[i].offset < 4e6) end += samples[j++].size;
       const start = samples[i].offset;
+      while (j < samples.length) {
+        const next = samples[j];
+        if (next.offset < end || next.offset - end > 65536 || next.offset + next.size - start > 2e6) break;
+        end = next.offset + next.size;
+        j++;
+      }
       const buf = await MP4.read(file, start, end);
       for (; i < j; i++) await fn(samples[i], buf.subarray(samples[i].offset - start, samples[i].offset - start + samples[i].size), i);
     }
@@ -140,14 +145,23 @@ const Detect = (() => {
     return meter.result();
   }
 
-  // 주변 소음보다 threshold(dB) 이상 크고, 갑자기 커지는 지점 = 타구음
-  function findHits(db, threshold) {
-    const block = 50; // 0.5초
+  // 감도를 바꿔도 영상별 주변 소음은 그대로 사용한다.
+  const floorCache = new WeakMap();
+  const block = 50; // 0.5초
+  function noiseFloor(db) {
+    if (floorCache.has(db)) return floorCache.get(db);
     const floors = [];
     for (let b = 0; b * block < db.length; b++) {
       const around = Array.from(db.subarray(Math.max(0, (b - 4) * block), (b + 5) * block)).sort((x, y) => x - y);
       floors.push(around[around.length >> 1]);
     }
+    floorCache.set(db, floors);
+    return floors;
+  }
+
+  // 주변 소음보다 threshold(dB) 이상 크고, 갑자기 커지는 지점 = 타구음
+  function findHits(db, threshold) {
+    const floors = noiseFloor(db);
     const hits = [];
     let lastHit = -100, lastLevel = -200;
     for (let i = 3; i < db.length - 3; i++) {
