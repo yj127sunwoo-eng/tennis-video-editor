@@ -220,6 +220,7 @@ function refreshControls() {
   $('edit').textContent = state.busy ? '편집 중…' : '편집하기';
   $('courtStart').disabled = state.busy;
   $('autoSettings').hidden = !state.auto;
+  $('segmentCard').hidden = state.auto !== true;
   $('marks').hidden = state.auto !== false;
   $('skipRow').hidden = !state.auto || !analyzed();
 }
