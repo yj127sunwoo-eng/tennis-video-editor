@@ -3,7 +3,6 @@ const $ = (id) => document.getElementById(id);
 const video = $('video');
 const state = { movie: null, db: null, hits: [], segments: [], markFrom: null, url: null, busy: false, auto: null, motion: null, pose: null, court: null };
 const analyzed = () => !!state.motion;
-const SERVE_LEAD = 2; // 서브 버튼을 누른 시점보다 2초 앞부터 살림
 
 // 코트 네 모서리를 눌러 베이스라인 위치를 알려줌 (영상별로 저장)
 const COURT_STEPS = ['가까운 쪽 베이스라인의 왼쪽 끝', '가까운 쪽 베이스라인의 오른쪽 끝', '먼 쪽 베이스라인의 왼쪽 끝', '먼 쪽 베이스라인의 오른쪽 끝'];
@@ -249,7 +248,7 @@ function setMark(time) {
 
 function endMark() {
   if (state.auto || state.markFrom == null || !state.movie || video.currentTime < state.markFrom) return;
-  const start = Math.max(0, state.markFrom - SERVE_LEAD);
+  const start = state.markFrom;
   const end = Math.min(state.movie.duration, video.currentTime + 0.5);
   setMark(null);
   if (end > start) {
