@@ -52,7 +52,7 @@
   #status{margin-top:14px;line-height:1.7}
   #courtStart,#share{background:#e5efdf;font-weight:bold}
   .seg span{flex:1;font-variant-numeric:tabular-nums}
-  @media(min-width:800px){#editor .modes{grid-template-columns:repeat(4,1fr)} #autoSettings{grid-template-columns:repeat(2,1fr)}}
+  @media(min-width:800px){#editor .sliders{grid-template-columns:repeat(2,1fr)}}
   @media(max-width:850px){
     main{padding:0 18px 32px}
     header{height:74px}
@@ -111,7 +111,10 @@
   .modes, .marks { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 10px; }
   .modes button { border-radius: 10px; padding: 11px 8px; background: var(--card); }
   .modes button.on { background: var(--court); color:white; border-color: var(--court); font-weight: bold; }
-  #scan { max-height: 30vh; margin-bottom: 8px; }
+  #scan { position: fixed; top: 0; left: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+  #autoSettings summary { cursor: pointer; font-weight: bold; }
+  #autoSettings[open] summary { margin-bottom: 16px; }
+  #courtCard { margin-top: 14px; }
   #courtHelp { font-size: 14px; margin-top: 8px; color: var(--muted); }
   #courtCanvas { height: auto; touch-action: manipulation; }
   .marks { margin: 10px 0 0; }
@@ -184,32 +187,27 @@
     <h2>자동 편집 방법</h2>
     <ol>
       <li><svg viewBox="0 0 32 32"><rect x="3" y="6" width="26" height="20" rx="3"/><path d="M13 11l8 5-8 5Z"/></svg><div><b>영상 불러오기</b><p>촬영한 경기 원본을 선택하세요.</p></div></li>
-      <li><svg viewBox="0 0 32 32"><path d="M3 6h26v20H3Zm0 4h26M3 22h26M9 10v12m14-12v12M9 16h14M16 4v24"/></svg><div><b>코트 표시하기</b><p>양쪽 베이스라인의 네 끝을 눌러주세요.</p></div></li>
+      <li><svg viewBox="0 0 32 32"><path d="M3 6h26v20H3Zm0 4h26M3 22h26M9 10v12m14-12v12M9 16h14M16 4v24"/></svg><div><b>자동 편집 기다리기</b><p>진행률과 남은 시간을 확인하세요.</p></div></li>
       <li><svg viewBox="0 0 32 32"><path d="M16 4v16m-7-7 7 7 7-7M4 19v6q0 2 2 2h20q2 0 2-2v-6"/></svg><div><b>편집본 저장하기</b><p>남길 장면을 확인하고 다운로드하세요.</p></div></li>
     </ol>
   </section>
 
-  <div role="status" id="status" class="card" hidden>
-    <div id="statusText"></div>
-    <progress id="bar" max="1" value="0"></progress>
+  <div id="status" class="card" hidden>
+    <div id="statusText" aria-live="off"></div>
+    <progress id="bar" max="1" value="0" aria-label="분석 진행률"></progress>
   </div>
 
-  <div id="scanCard" class="card" hidden>
-    <video id="scan" muted playsinline></video>
-    <div>편집기가 영상을 빠르게 보는 중입니다. 끝날 때까지 이 화면을 켜 두세요.</div>
-  </div>
+  <video id="scan" muted playsinline aria-hidden="true"></video>
 
   <section id="editor" hidden>
     <div class="modes">
-      <button id="modeServe" class="on">통합 자동 편집</button>
-      <button id="modeAuto">움직임 자동</button>
-      <button id="modeSound">소리로 자동</button>
+      <button id="modeServe" class="on">자동 편집</button>
       <button id="modeManual">직접 편집</button>
     </div>
     <div class="card">
       <video id="video" controls playsinline></video>
       <canvas id="timeline"></canvas>
-      <div class="marks">
+      <div class="marks" id="marks" hidden>
         <button id="markStart">서브 시작<small>2초 전부터 살림</small></button>
         <button id="markEnd" disabled>랠리 끝<small>여기까지 살림</small></button>
       </div>
@@ -222,19 +220,19 @@
       </div>
     </div>
 
-    <div id="courtCard" class="card">
-      <button id="courtStart">코트 선 표시</button>
-      <div id="courtHelp"></div>
-      <canvas id="courtCanvas" hidden></canvas>
-    </div>
-
-    <div id="autoSettings" class="card sliders">
-      <label>감도: <b id="vSens"></b><input id="sens" type="range" min="1" max="10" value="5"><small>경기 장면이 빠지면 올리고, 쉬는 장면이 남으면 내리세요</small></label>
+    <details id="autoSettings" class="card">
+      <summary>세부 설정</summary>
+      <div class="sliders">
       <label>쉬는 시간 기준: <b id="vGap"></b><input id="gap" type="range" min="2" max="10" step="0.5" value="4.5"><small>이보다 오래 조용하면 랠리가 끝난 것으로 봅니다</small></label>
       <label>랠리 앞 여유: <b id="vPre"></b><input id="pre" type="range" min="0" max="8" step="0.5" value="2"><small>서브 준비 장면</small></label>
-      <label>랠리 뒤 여유: <b id="vPost"></b><input id="post" type="range" min="0" max="8" step="0.5" value="2"><small>마지막 타구 후 결과 장면</small></label>
-      <label id="hitsRow" hidden>최소 타구 수:<b id="vHits"></b><input id="minHits" type="range" min="1" max="6" value="2"><small>서브 에이스가 빠지면 1로 낮추세요</small></label>
-    </div>
+      <label>랠리 뒤 여유: <b id="vPost"></b><input id="post" type="range" min="0" max="8" step="0.5" value="2.5"><small>마지막 타구 후 결과 장면</small></label>
+      </div>
+      <div id="courtCard">
+        <button id="courtStart">코트 위치 보정</button>
+        <div id="courtHelp"></div>
+        <canvas id="courtCanvas" hidden></canvas>
+      </div>
+    </details>
 
     <div class="card">
       <div id="summary"></div>
@@ -252,6 +250,7 @@
 <script src="detect.js"></script>
 <script src="motion.js"></script>
 <script src="serve.js"></script>
+<script src="court.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

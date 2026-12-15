@@ -2,6 +2,8 @@
 'use strict';
 const Serve = (() => {
   const STEP = 0.25; // 0.25초마다 자세를 확인
+  // 자세와 소리의 기준을 별도로 조절해 작은 타구를 잡되 주변 소음은 제한한다.
+  const autoDefaults = Object.freeze({sens: 7, soundThreshold: 21, soundGap: 2.2});
   let loading = null;
 
   function loadModel() {
@@ -256,8 +258,10 @@ const Serve = (() => {
   // 서브 자세가 보이지 않아도 연속 타구나 움직임을 동반한 강한 타구를 살린다.
   function combined(data, serves, db, duration, options) {
     const { sens, maxGap, pre, post } = options;
+    const soundGap = Math.min(maxGap, options.soundGap ?? 2.6);
     const starts = [...serves,...farServes(data,sens)].sort((a,b)=>a-b);
-    const raw = db ? Detect.findHits(db, 33 - 2 * sens) : [];
+    const soundThreshold = options.soundThreshold ?? 33 - 2 * sens;
+    const raw = db ? Detect.findHits(db, soundThreshold) : [];
     // 소리로 랠리를 이어갈 수 있으면 걸어 다니는 동작만으로 구간이 길어지지 않게 한다.
     const pose = segments(data, starts, duration, raw.length ? {...options, maxGap: Math.min(maxGap, 2)} : options);
 
@@ -276,12 +280,12 @@ const Serve = (() => {
       const nearby = data.motion.subarray(Math.max(0, i - 1), i + 6);
       return Math.max(...nearby) > quiet + Math.max(0.001, (active - quiet) * 0.5);
     };
-    const strong = new Set(Detect.findHits(db, 37 - 2 * sens));
-    const softer = Detect.findHits(db, 28 - 2 * sens);
+    const strong = new Set(Detect.findHits(db, soundThreshold + 4));
+    const softer = Detect.findHits(db, soundThreshold - 5);
     const groups = [];
     for (const t of hits) {
       const g = groups[groups.length - 1];
-      if (g && t - g[g.length - 1] <= Math.min(maxGap, 2.6)) g.push(t);
+      if (g && t - g[g.length - 1] <= soundGap) g.push(t);
       else groups.push([t]);
     }
     const candidates = [...pose];
@@ -331,7 +335,7 @@ const Serve = (() => {
     return out;
   }
 
-  return { capture, findServes, farServes, segments, combined, armLift, behindBaseline, regions };
+  return { autoDefaults, capture, findServes, farServes, segments, combined, armLift, behindBaseline, regions };
 })();
 
 
