@@ -16,39 +16,29 @@
   body{margin:0;background:var(--bg);color:var(--text);font-family:"Malgun Gothic",system-ui,sans-serif;letter-spacing:-.035em;word-break:keep-all}
   [hidden]{display:none!important}
   main{max-width:1192px;margin:auto;padding:0 36px 48px}
-  header,.brand,.privacy,.choose,.eyebrow,li{display:flex;align-items:center}
+  header,.brand,.privacy,.eyebrow{display:flex;align-items:center}
   header{height:96px;justify-content:space-between}
   .brand{gap:10px;font:italic 900 29px Arial,sans-serif;letter-spacing:-1.6px}
   .privacy{gap:7px;font-size:14px;color:var(--muted)}
-  .privacy svg,.choose svg,li svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
-  #drop{position:relative;display:flex;align-items:center;border-radius:26px;isolation:isolate;overflow:hidden;background:#123c33;min-height:clamp(400px,39vw,492px);color:#fcfcf0;cursor:pointer;box-shadow:0 15px 32px #1a433511}
+  .privacy svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+  #drop{position:relative;display:flex;align-items:center;border-radius:26px;isolation:isolate;overflow:hidden;background:#123c33;min-height:clamp(400px,39vw,492px);color:#fcfcf0;box-shadow:0 15px 32px #1a433511}
   .scene{position:absolute;right:0;width:74%;height:100%;z-index:-2}
   #drop:before{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#123c33 26%,#123c33ef 35%,#123c3399 48%,transparent 69%);z-index:-1}
-  #file{position:absolute;width:1px;height:1px;clip-path:inset(50%)}
-  #drop:focus-within,#drop.over,button:focus-visible{outline:3px solid #9eb553;outline-offset:4px}
+  #drop.over,button:focus-visible,select:focus-visible{outline:3px solid #9eb553;outline-offset:3px}
   .intro{padding:46px 5.6%}
   .eyebrow{gap:10px;font:bold 12px Arial;letter-spacing:2.4px;color:#d9e999}
   .eyebrow:before{content:"";background:currentColor;width:27px;height:2px}
   .headline{display:block;font-size:clamp(36px,4.4vw,56px);letter-spacing:-.075em;font-weight:800;margin:18px 0 14px}
   .sub{display:block;font-size:clamp(15px,1.5vw,18px);color:#e1eae1;line-height:1.8}
-  .choose{width:max-content;background:#ddec92;color:#173d33;border-radius:13px;padding:17px 28px;gap:11px;font-weight:bold;margin-top:36px;font-size:18px;transition:background .18s}
-  .choose svg{width:22px;height:22px}
-  #drop:hover .choose,#drop.over .choose{background:#edfab3}
-  .hint{display:block;font-size:13px;color:#c5d8ce;margin-top:15px;letter-spacing:0}
-  .hint span{margin-left:10px;padding-left:12px;border-left:1px solid #ffffff47;letter-spacing:-.04em}
-  h2{font-size:21px;letter-spacing:-.05em;margin:40px 0 20px}
-  ol{list-style:none;display:grid;grid-template-columns:repeat(3,1fr);padding:0;margin:0;gap:20px}
-  li{gap:15px;padding:12px 0}
-  li+li{border-left:1px solid var(--edge);padding-left:7%}
-  li svg{color:#31624f;width:54px;height:54px;background:#e4ecdf;padding:13px;border-radius:16px}
-  li b{font-size:17px}
-  li p{font-size:14px;margin:6px 0 0;line-height:1.6;color:var(--muted)}
+  .file-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:14px;min-width:0}
+  .file-actions #chooseVideo{background:#ddec92;border-color:#ddec92;color:#173d33;font-weight:bold}
+  .file-name{color:#e1eae1;overflow-wrap:anywhere;font-size:13px}
   main:has(#editor:not([hidden])) header{height:72px}
-  main:has(#editor:not([hidden])) :is(.guide,.scene,.sub,.eyebrow,.hint,#drop:before){display:none}
+  main:has(#editor:not([hidden])) :is(.scene,.sub,.eyebrow,#drop:before){display:none}
   main:has(#editor:not([hidden])) #drop{min-height:0;border-radius:14px;margin-bottom:14px}
-  main:has(#editor:not([hidden])) .intro{display:flex;align-items:center;justify-content:space-between;width:100%;padding:12px 20px}
+  main:has(#editor:not([hidden])) .intro{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;width:100%;padding:12px 20px}
   main:has(#editor:not([hidden])) .headline{font-size:21px;margin:0}
-  main:has(#editor:not([hidden])) .choose{margin:0;padding:10px 14px;font-size:14px;border-radius:9px}
+  main:has(#editor:not([hidden])) :is(.modes,.file-actions){margin:0}
   #status{margin-top:14px;line-height:1.7}
   #courtStart,#share{background:#e5efdf;font-weight:bold}
   .seg span{flex:1;font-variant-numeric:tabular-nums}
@@ -56,9 +46,6 @@
   @media(max-width:850px){
     main{padding:0 18px 32px}
     header{height:74px}
-    ol{grid-template-columns:1fr;gap:0}
-    li+li{border:0;padding-left:0}
-    .hint span{display:none}
     .scene{width:85%;right:-11%}
   }
   @media(max-width:680px){
@@ -73,15 +60,10 @@
     .headline{font-size:clamp(24px,7.8vw,40px);margin:13px 0}
     .eyebrow{font-size:10px}
     .sub{font-size:clamp(12px,3.6vw,16px)}
-    .choose{margin-top:20px;padding:13px 18px;font-size:16px}
-    .hint{font-size:12px;margin-top:10px}
-    h2{font-size:18px;margin:26px 0 7px}
     main:has(#editor:not([hidden])) #drop{padding:0}
     main:has(#editor:not([hidden])) .intro{padding:10px}
     main:has(#editor:not([hidden])) .headline{font-size:16px}
-    main:has(#editor:not([hidden])) .choose{font-size:13px;padding:9px}
     #editor .sliders{grid-template-columns:1fr}
-    .row label{width:100%;display:flex;align-items:center;gap:6px}
   }
   .card { background: var(--card); border: 1px solid var(--edge); border-radius: 14px; padding: 16px; margin-bottom: 14px; }
   video { width: 100%; max-height: 52vh; background: #000; border-radius: 10px; }
@@ -91,6 +73,9 @@
   button:disabled { opacity: .45; cursor: default; }
   button.primary { background: var(--ball); border-color: var(--ball); color: var(--ball-dark); font-weight: bold; font-size: 16px; padding: 12px 24px; }
   .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+  .row label { display: flex; align-items: center; gap: 6px; font-size: 14px; }
+  #speed { font: inherit; min-height: 40px; padding: 5px 8px; color: var(--text); background: #f4f7f1; border: 1px solid var(--edge); border-radius: 8px; }
+  .edit-action { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   .sliders { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px 24px; }
   .sliders label { font-size: 14px; display: block; }
   .sliders small { display: block; color: var(--muted); }
@@ -109,8 +94,10 @@
   #saveMsg:empty { display: none; }
   #saveMsg a { color: var(--ball); }
   .modes, .marks { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 10px; }
-  .modes button { border-radius: 10px; padding: 11px 8px; background: var(--card); }
-  .modes button.on { background: var(--court); color:white; border-color: var(--court); font-weight: bold; }
+  .modes { margin: 24px 0 0; width: min(100%, 350px); }
+  .modes button { min-height: 44px; border-color: #abc5b5; padding: 10px 14px; font-weight: bold; background: #ffffff18; color: #fff; }
+  .modes button.on { background: #ddec92; border-color: #ddec92; color: #173d33; }
+  main:has(#editor:not([hidden])) .modes { width: auto; }
   #scan { position: fixed; top: 0; left: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
   #autoSettings summary { cursor: pointer; font-weight: bold; }
   #autoSettings[open] summary { margin-bottom: 16px; }
@@ -143,8 +130,8 @@
     <div class="brand"><svg width="35" height="35" viewBox="0 0 40 40" aria-hidden="true"><g transform="rotate(38 20 20)"><circle cx="20" cy="20" r="19" fill="#215947"/><path d="M6 7Q23 20 6 33M34 7Q17 20 34 33" stroke="#e2edab" stroke-width="3" fill="none"/></g></svg>RallyCut</div>
     <span class="privacy"><svg viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></svg>이 기기에서만 편집</span>
   </header>
-  <label id="drop">
-    <input id="file" type="file" accept="video/mp4,video/quicktime,video/*,.mp4,.mov,.m4v" aria-label="경기 영상 선택">
+  <section id="drop">
+    <input id="file" type="file" accept="video/mp4,video/quicktime,video/*,.mp4,.mov,.m4v" hidden>
     <svg class="scene" viewBox="0 0 820 500" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
       <defs>
         <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#95b5a7"/><stop offset=".46" stop-color="#fbd2a0"/></linearGradient>
@@ -175,21 +162,19 @@
       <g transform="translate(613 399) rotate(31)"><circle r="36" fill="url(#felt)"/><path d="M-24-26Q7 0-24 26M24-26Q-7 0 24 26" stroke="#fffacf" stroke-width="3.6" fill="none"/></g>
       <rect width="100%" height="100%" filter="url(#grain)" opacity=".13" style="mix-blend-mode:overlay"/>
     </svg>
-    <span class="intro">
+    <div class="intro">
       <span class="eyebrow">TENNIS VIDEO EDITOR</span>
       <span class="headline" role="heading" aria-level="1">테니스 영상 편집기</span>
-      <span class="sub">서브부터 랠리 끝까지, 경기 장면만 남겨보세요.<br>쉬는 시간은 자동으로 잘라드려요.</span>
-      <span class="choose"><svg viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/></svg><span>경기 영상 선택</span></span>
-      <span class="hint">MP4 · MOV <span>파일을 여기로 끌어다 놓아도 됩니다</span></span>
-    </span>
-  </label>
-  <section class="guide">
-    <h2>자동 편집 방법</h2>
-    <ol>
-      <li><svg viewBox="0 0 32 32"><rect x="3" y="6" width="26" height="20" rx="3"/><path d="M13 11l8 5-8 5Z"/></svg><div><b>영상 불러오기</b><p>촬영한 경기 원본을 선택하세요.</p></div></li>
-      <li><svg viewBox="0 0 32 32"><path d="M3 6h26v20H3Zm0 4h26M3 22h26M9 10v12m14-12v12M9 16h14M16 4v24"/></svg><div><b>자동 편집 기다리기</b><p>진행률과 남은 시간을 확인하세요.</p></div></li>
-      <li><svg viewBox="0 0 32 32"><path d="M16 4v16m-7-7 7 7 7-7M4 19v6q0 2 2 2h20q2 0 2-2v-6"/></svg><div><b>편집본 저장하기</b><p>남길 장면을 확인하고 다운로드하세요.</p></div></li>
-    </ol>
+      <span class="sub">편집 방법을 먼저 선택하세요.</span>
+      <div class="modes">
+        <button id="modeServe" type="button" aria-pressed="false">자동 편집</button>
+        <button id="modeManual" type="button" aria-pressed="false">수동 편집</button>
+      </div>
+      <div id="fileActions" class="file-actions" hidden>
+        <button id="chooseVideo" type="button">경기 영상 선택</button>
+        <span id="fileName" class="file-name"></span>
+      </div>
+    </div>
   </section>
 
   <div id="status" class="card" hidden>
@@ -200,9 +185,8 @@
   <video id="scan" muted playsinline aria-hidden="true"></video>
 
   <section id="editor" hidden>
-    <div class="modes">
-      <button id="modeServe" class="on">자동 편집</button>
-      <button id="modeManual">직접 편집</button>
+    <div id="editAction" class="card edit-action" hidden>
+      <button id="edit" type="button" class="primary">편집하기</button>
     </div>
     <div class="card">
       <video id="video" controls playsinline></video>
@@ -212,11 +196,16 @@
         <button id="markEnd" disabled>랠리 끝<small>여기까지 살림</small></button>
       </div>
       <div class="row">
-        <button id="back">−5초</button>
-        <button id="forward">+5초</button>
-        <button id="speed">재생 속도 1배</button>
-        <span style="flex:1"></span>
-        <label><input type="checkbox" id="skip" checked>삭제할 부분은 건너뛰며 재생</label>
+        <label>재생 속도
+          <select id="speed">
+            <option value="1">1배</option>
+            <option value="1.5">1.5배</option>
+            <option value="2">2배</option>
+            <option value="2.5">2.5배</option>
+            <option value="3">3배</option>
+          </select>
+        </label>
+        <label id="skipRow"><input type="checkbox" id="skip" checked>삭제할 부분은 건너뛰며 재생</label>
       </div>
     </div>
 

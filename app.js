@@ -1,7 +1,7 @@
 'use strict';
 const $ = (id) => document.getElementById(id);
 const video = $('video');
-const state = { movie: null, db: null, hits: [], segments: [], markFrom: null, url: null, busy: false, auto: true, motion: null, pose: null, court: null };
+const state = { movie: null, db: null, hits: [], segments: [], markFrom: null, url: null, busy: false, auto: null, motion: null, pose: null, court: null };
 const analyzed = () => !!state.motion;
 const SERVE_LEAD = 2; // 서브 버튼을 누른 시점보다 2초 앞부터 살림
 
@@ -50,8 +50,8 @@ function pickCourt(e) {
     state.pose = null; // 코트를 다시 표시하면 다시 분석
     state.motion = null;
     status(null);
+    refreshControls();
     update();
-    if (state.auto) analyze();
   }
   courtHelp();
 }
@@ -113,11 +113,13 @@ async function locateCourt(video, duration) {
 }
 
 async function load(file) {
-  if (state.busy) return;
+  if (state.busy || state.auto === null) return;
   state.busy = true;
   $('editor').hidden = true;
+  $('fileName').textContent = '';
   Object.assign(state, { movie: null, db: null, motion: null, pose: null, court: null, hits: [], segments: [] });
   setMark(null);
+  refreshControls();
   $('saveMsg').textContent = '';
   try {
     status('영상 정보를 읽는 중…', 0);
@@ -132,22 +134,25 @@ async function load(file) {
     $('courtCanvas').hidden = true;
     courtHelp();
     $('editor').hidden = false;
+    $('fileName').textContent = file.name;
     status(null);
-    setMode('auto');
+    update();
   } catch (e) {
     console.error(e);
+    state.movie = null;
+    $('editor').hidden = true;
     status(e.message, null, true);
   } finally {
     state.busy = false;
+    refreshControls();
   }
-  if (state.auto && state.movie && !$('editor').hidden) await analyze();
 }
 
 // 분석은 자동 편집에서만 (긴 영상은 시간이 걸림)
 async function analyze() {
   if (state.busy || !state.auto || !state.movie || analyzed()) return;
   state.busy = true;
-  $('courtStart').disabled = true;
+  refreshControls();
   // 분석 중에 휴대폰 화면이 꺼지면 작업이 멈출 수 있어 켜 둠
   const lock = await navigator.wakeLock?.request('screen').catch(() => null);
   try {
@@ -195,25 +200,45 @@ async function analyze() {
     update();
   } catch (e) {
     console.error(e);
-    status(e.message + ' 직접 편집을 이용할 수 있어요.', null, true);
+    status(e.message + ' 수동 편집을 이용할 수 있어요.', null, true);
   } finally {
     state.busy = false;
-    $('courtStart').disabled = false;
+    refreshControls();
     lock?.release().catch(() => {});
   }
 }
 
-function setMode(mode) {
-  // 분석 중에도 직접 편집으로 바꿀 수 있음
-  state.auto = mode !== 'manual';
-  $('skip').checked = state.auto;
-  $('modeServe').className = state.auto ? 'on' : '';
-  $('modeManual').className = mode === 'manual' ? 'on' : '';
+function refreshControls() {
+  $('fileActions').hidden = state.auto === null;
+  $('chooseVideo').disabled = state.busy;
+  $('modeServe').disabled = $('modeManual').disabled = state.busy;
+  $('modeServe').className = state.auto === true ? 'on' : '';
+  $('modeManual').className = state.auto === false ? 'on' : '';
+  $('modeServe').setAttribute('aria-pressed', String(state.auto === true));
+  $('modeManual').setAttribute('aria-pressed', String(state.auto === false));
+  $('editAction').hidden = !state.auto || !state.movie || analyzed();
+  $('edit').disabled = state.busy;
+  $('edit').textContent = state.busy ? '편집 중…' : '편집하기';
+  $('courtStart').disabled = state.busy;
   $('autoSettings').hidden = !state.auto;
-  $('marks').hidden = state.auto;
-  if (!state.busy) status(null);
+  $('marks').hidden = state.auto !== false;
+  $('skipRow').hidden = !state.auto || !analyzed();
+}
+
+function setMode(mode) {
+  if (state.busy) return;
+  const automatic = mode === 'auto';
+  if (state.auto !== automatic) setMark(null);
+  state.auto = automatic;
+  $('skip').checked = automatic;
+  refreshControls();
+  status(null);
   update();
-  if (state.auto) analyze();
+}
+
+function chooseMode(mode) {
+  setMode(mode);
+  if (!state.busy && !state.movie) $('file').click();
 }
 
 function setMark(time) {
@@ -223,11 +248,11 @@ function setMark(time) {
 }
 
 function endMark() {
-  if (state.markFrom == null) return;
+  if (state.auto || state.markFrom == null || !state.movie || video.currentTime < state.markFrom) return;
   const start = Math.max(0, state.markFrom - SERVE_LEAD);
   const end = Math.min(state.movie.duration, video.currentTime + 0.5);
   setMark(null);
-  if (end - start >= SERVE_LEAD) {
+  if (end > start) {
     state.segments.push({ start, end, on: true, manual: true });
     state.segments.sort((a, b) => a.start - b.start);
     remember();
@@ -297,7 +322,7 @@ function render() {
   const kept = merged().reduce((n, s) => n + s.end - s.start, 0);
   $('summary').textContent = active().length
     ? `원본 ${fmt(total)} → 편집본 약 ${fmt(kept)} (${active().length}개 구간, ${fmt(total - kept)} 삭제)`
-    : state.auto ? (analyzed() ? '경기 장면을 찾지 못했어요. 직접 편집으로 남길 장면을 고를 수 있어요.' : '분석이 끝나면 남길 장면이 여기에 나타납니다.') : '영상에서 “서브 시작”과 “랠리 끝”을 눌러 남길 장면을 고르세요.';
+    : state.auto ? (analyzed() ? '경기 장면을 찾지 못했어요. 수동 편집에서 남길 장면을 고를 수 있어요.' : '편집하기를 누르면 분석을 시작합니다.') : '영상에서 “서브 시작”과 “랠리 끝”을 눌러 남길 장면을 고르세요.';
   $('save').disabled = $('share').disabled = !active().length;
   $('save').textContent = active().length ? '편집본 다운로드' : '다운로드할 구간이 아직 없습니다';
   draw();
@@ -392,8 +417,13 @@ function save() {
   }
 }
 
+$('chooseVideo').onclick = () => $('file').click();
+$('edit').onclick = analyze;
 $('file').onchange = (e) => { if (e.target.files[0]) load(e.target.files[0]); e.target.value = ''; };
-addEventListener('dragover', (e) => { e.preventDefault(); $('drop').classList.add('over'); });
+addEventListener('dragover', (e) => {
+  e.preventDefault();
+  if (state.auto !== null && !state.busy) $('drop').classList.add('over');
+});
 addEventListener('dragleave', (e) => { if (!e.relatedTarget) $('drop').classList.remove('over'); });
 addEventListener('drop', (e) => {
   e.preventDefault();
@@ -412,20 +442,21 @@ $('timeline').onclick = (e) => {
 };
 video.addEventListener('seeked', draw);
 addEventListener('resize', draw);
-$('markStart').onclick = () => { setMark(video.currentTime); video.play(); };
+$('markStart').onclick = () => {
+  if (state.auto !== false || !state.movie || video.readyState < 2) return;
+  setMark(video.currentTime);
+  video.play().catch(() => {});
+};
 $('markEnd').onclick = endMark;
 video.addEventListener('ended', endMark);
-$('back').onclick = () => { video.currentTime -= 5; };
-$('forward').onclick = () => { video.currentTime += 5; };
-$('speed').onclick = () => {
-  const rate = { 1: 1.5, 1.5: 2, 2: 1 }[video.playbackRate] || 1;
-  video.playbackRate = video.defaultPlaybackRate = rate;
-  $('speed').textContent = `재생 속도 ${rate}배`;
+$('speed').onchange = (e) => {
+  video.playbackRate = video.defaultPlaybackRate = Number(e.target.value);
 };
-$('modeManual').onclick = () => setMode('manual');
+$('modeManual').onclick = () => chooseMode('manual');
 $('courtStart').onclick = startCourt;
 $('courtCanvas').onclick = pickCourt;
-$('modeServe').onclick = () => setMode('auto');
+$('modeServe').onclick = () => chooseMode('auto');
+refreshControls();
 update();
 
 
