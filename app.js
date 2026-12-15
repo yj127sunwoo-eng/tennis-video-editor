@@ -250,7 +250,7 @@ function setMark(time) {
 function endMark() {
   if (state.auto || state.markFrom == null || !state.movie || video.currentTime < state.markFrom) return;
   const start = state.markFrom;
-  const end = Math.min(state.movie.duration, video.currentTime + 0.5);
+  const end = Math.min(state.movie.duration, video.currentTime);
   setMark(null);
   if (end > start) {
     state.segments.push({ start, end, on: true, manual: true });
@@ -390,7 +390,7 @@ const outputName = () => state.movie.file.name.replace(/\.[^.]+$/, '') + '_편�
 async function share() {
   const msg = $('saveMsg');
   try {
-    const { blob } = MP4.cut(state.movie, merged());
+    const { blob } = MP4.cut(state.movie, merged(), {marked: state.auto === false});
     await navigator.share({ files: [new File([blob], outputName(), { type: 'video/mp4' })] });
     msg.textContent = '';
   } catch (e) {
@@ -404,7 +404,7 @@ function save() {
   const msg = $('saveMsg');
   try {
     const name = outputName();
-    const { blob, duration } = MP4.cut(state.movie, merged());
+    const { blob, duration } = MP4.cut(state.movie, merged(), {marked: state.auto === false});
     if (lastUrl) URL.revokeObjectURL(lastUrl);
     lastUrl = URL.createObjectURL(blob);
     const link = Object.assign(document.createElement('a'), { href: lastUrl, download: name, textContent: '안 받아졌으면 여기를 누르세요' });

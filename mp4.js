@@ -202,6 +202,55 @@ const MP4 = (() => {
     return { parts, duration: vTotal };
   }
 
+  // 수동 편집은 디코딩에 필요한 앞 프레임을 보관하되 재생 구간에서는 제외한다.
+  function planMarked(movie, segments) {
+    const {video, audio, movieTimescale} = movie;
+    const parts = [], edits = [[],[]], units = [0,0];
+    let shown = 0;
+    for (const range of segments) {
+      const [[from,to]] = videoRanges(video,[range]);
+      const v = video.samples.slice(from,to);
+      const key = v[0];
+      const first = v.reduce((time,s) => s.time >= range.start - 1e-6 ?
+        Math.min(time,s.time) : time, Infinity);
+      if (first >= range.end) continue;
+      let lead = 1, extra = 0;
+      while (lead < v.length && v[lead].time < key.time) extra += v[lead++].dur;
+      if (lead > 1) v.splice(0,lead,{...key,dur:key.dur+extra});
+      const duration = Math.round((range.end-first)*movieTimescale);
+      if (duration <= 0) continue;
+      edits[0].push({
+        duration, time: units[0] + key.cts + Math.round((first-key.time)*video.timescale)
+      });
+      units[0] += v.reduce((n,s)=>n+s.dur,0);
+      const a = [];
+      if (audio) {
+        const s = audio.samples;
+        let lo = 0, hi = s.length;
+        while (lo < hi) {
+          const m = Math.floor((lo+hi)/2);
+          if (s[m].time + s[m].dur/audio.timescale <= first) lo = m+1;
+          else hi = m;
+        }
+        const lead = Math.max(0,Math.round(((s[lo]?.time ?? range.end)-first)*movieTimescale));
+        if (lead > 0) edits[1].push({duration:Math.min(lead,duration),time:-1});
+        for (let i=lo; i<s.length && s[i].time<range.end; i++) a.push(s[i]);
+        if (a.length && duration>lead) {
+          const skip = Math.max(0,Math.round((first-a[0].time)*audio.timescale));
+          const samples = a.reduce((n,s)=>n+s.dur,0);
+          const audible = Math.min(duration-lead,Math.round((samples-skip)/audio.timescale*movieTimescale));
+          if (audible>0) edits[1].push({duration:audible,time:units[1]+skip});
+          if (duration-lead>audible) edits[1].push({duration:duration-lead-audible,time:-1});
+          units[1] += samples;
+        }
+      }
+      shown += duration;
+      parts.push({v,a});
+    }
+    if (!parts.length) throw new Error('표시한 구간에 저장할 영상 프레임이 없습니다.');
+    return { parts, duration:shown/movieTimescale, edits };
+  }
+
   /* ───── 박스 만들기 ───── */
   function box(type, ...payloads) {
     const size = 8 + payloads.reduce((n, p) => n + p.length, 0);
@@ -236,10 +285,11 @@ const MP4 = (() => {
     return out;
   }
 
-  function buildTrack(movie, track, samples, chunks, co64Base) {
+  function buildTrack(movie, track, samples, chunks, co64Base, timeline) {
     const { trak, mdia, minf, stsd } = track.boxes;
     const units = samples.reduce((n, s) => n + s.dur, 0);
-    const movieDur = (units / track.timescale + track.delay) * movie.movieTimescale;
+    const movieDur = timeline ? timeline.reduce((n,e)=>n+e.duration,0) :
+      (units / track.timescale + track.delay) * movie.movieTimescale;
 
     const tables = [stsd.raw];
     let stts;
@@ -283,10 +333,13 @@ const MP4 = (() => {
     for (const b of children(trak.body)) {
       if (b.type === 'tkhd') out.push(withDuration(b, 20, 28, movieDur));
       else if (b.type === 'mdia') {
-        const entries = [];
-        if (track.delay > 0) entries.push(Math.round(track.delay * movie.movieTimescale), 0xffffffff, 0x10000);
-        entries.push(Math.round(units / track.timescale * movie.movieTimescale), track.mediaTime, 0x10000);
-        if (track.delay > 0 || track.mediaTime !== 0) out.push(box('edts', full('elst', 0, [entries.length / 3, ...entries])));
+        const entries = timeline ? timeline.flatMap(e=>[e.duration,e.time,0x10000]) : [];
+        if (!timeline) {
+          if (track.delay > 0) entries.push(Math.round(track.delay * movie.movieTimescale), 0xffffffff, 0x10000);
+          entries.push(Math.round(units / track.timescale * movie.movieTimescale), track.mediaTime, 0x10000);
+        }
+        if (timeline || track.delay > 0 || track.mediaTime !== 0)
+          out.push(box('edts', full('elst', 0, [entries.length / 3, ...entries])));
         out.push(newMdia);
       }
       // edts/tref 등 나머지는 버림
@@ -295,9 +348,10 @@ const MP4 = (() => {
   }
 
   // segments: [{start,end}] (초). 반환: { blob, duration }
-  function cut(movie, segments) {
-    const { parts, duration } = plan(movie, segments);
-    const tracks = [movie.video, movie.audio].filter(Boolean);
+  function cut(movie, segments, {marked = false} = {}) {
+    const { parts, duration, edits } = marked ? planMarked(movie, segments) : plan(movie, segments);
+    const audio = parts.some(p=>p.a.length) ? movie.audio : null;
+    const tracks = [movie.video, audio].filter(Boolean);
     const lists = tracks.map(() => []), chunks = tracks.map(() => []);
     const data = []; // 원본 파일에서 가져올 [시작, 끝]
     let size = 0;
@@ -329,7 +383,7 @@ const MP4 = (() => {
     const movieDur = duration * movie.movieTimescale;
     const makeMoov = (base) => box('moov',
       withDuration(movie.mvhd, 16, 24, movieDur),
-      ...tracks.map((tr, t) => buildTrack(movie, tr, lists[t], chunks[t], base)));
+      ...tracks.map((tr, t) => buildTrack(movie, tr, lists[t], chunks[t], base, edits?.[t])));
     const ftyp = movie.ftyp || box('ftyp', new TextEncoder().encode('isom'), words([512]), new TextEncoder().encode('isomiso2mp41'));
     const mdatHead = new Uint8Array(16), mv = view(mdatHead);
     mv.setUint32(0, 1);
