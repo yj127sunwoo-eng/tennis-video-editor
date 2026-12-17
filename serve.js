@@ -255,13 +255,139 @@ const Serve = (() => {
     return result;
   }
 
+  // 화면 위치는 선수가 바라보는 방향에 맞춰 듀스/애드로 바꾼다.
+  function serviceSide(x, y, torso, court) {
+    const aspect = court.aspect;
+    const lines = court.points.map(([px, py]) => [px * aspect, py]);
+    for (const end of [0, 1]) {
+      const [a, b] = lines.slice(end * 2, end * 2 + 2);
+      const inner = lines[(1 - end) * 2];
+      const dx = b[0] - a[0], dy = b[1] - a[1];
+      const cross = ([px, py]) => dx * (py - a[1]) - dy * (px - a[0]);
+      const point = [x * aspect, y];
+      const side = ((point[0] - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy);
+      if (side < -0.1 || side > 1.1 || Math.abs(side - 0.5) < 0.04) continue;
+      if (cross(point) * Math.sign(cross(inner)) < 0.25 * torso * Math.hypot(dx, dy)) {
+        return {end, deuce: (side > 0.5) === (end === 0)};
+      }
+    }
+    return null;
+  }
+
+  function reviewServiceOrder(data, serves, farStarts, court, hits) {
+    const {lifts = [], far = []} = data;
+    const anchors = [];
+    const hints = [];
+    const hasHit = time => hits.some(t => t >= time - 0.2 && t <= time + 1.4);
+    for (const [time, people] of lifts) {
+      for (const [lift, x, y, torso] of people) {
+        const slot = serviceSide(x, y, torso, court);
+        if (!slot || lift <= 0) continue;
+        const event = {time, ...slot, strength:lift};
+        hints.push(event);
+        const start = serves.find(t => Math.abs(t - time) <= 0.6);
+        if (start !== undefined && lift >= 0.16) anchors.push({...event, time:start});
+        else if (slot.end === 0 && lift >= 0.13 && hasHit(time)) anchors.push(event);
+      }
+    }
+    for (const time of farStarts) {
+      const frame = far.find(([t]) => t === time);
+      if (!frame || Math.abs(frame[2] - 11.5) < 1) continue;
+      anchors.push({time, end:1, deuce:frame[2] < 11.5, strength:0.3});
+    }
+    for (const [time, peak, x, total] of far) {
+      if (peak < 12 || peak > 85 || total > 120 || x < 3 || x > 20 || Math.abs(x - 11.5) < 1) continue;
+      hints.push({time, end:1, deuce:x < 11.5, strength:peak / 100});
+    }
+    // 첫 서브 폴트나 렛 뒤에는 같은 쪽에서 다시 칠 수 있다. 같은 위치의 가까운
+    // 신호는 서브 차례를 넘기지 않고, 타구음과 자세가 가까이 관측된 것만 보태 본다.
+    const distant = far.filter(([,peak,x,total]) => peak >= 8 && peak <= 85 &&
+      total <= 120 && x >= 3 && x <= 20 && Math.abs(x - 11.5) >= 1);
+    for (const [time,peak,x] of distant) {
+      if (!hasHit(time)) continue;
+      if (!distant.some(([t,,position]) => t > time && t - time <= 1.1 && Math.abs(position-x) <= 2)) continue;
+      const deuce = x < 11.5;
+      const nearby = anchors.find(a => a.end === 1 && Math.abs(a.time-time) < 6);
+      if (nearby) {
+        if (nearby.deuce === deuce && !hasHit(nearby.time)) nearby.time = time;
+      } else {
+        anchors.push({time,end:1,deuce,strength:peak/100});
+      }
+    }
+    anchors.sort((a,b) => a.time - b.time || b.strength - a.strength);
+    const events = anchors.filter((event,i) => i === 0 || event.time - anchors[i-1].time >= 4);
+    const supported = new Set();
+    const recovered = [];
+    const legalGap = (a,b) => b.time - a.time >= 7 && b.time - a.time <= 42;
+    const quietSwing = h => {
+      if (h.end !== 1 || !data.motion.length) return false;
+      const frame = distant.find(([time]) => time === h.time);
+      if (!frame) return false;
+      const track = distant.filter(([t,,x]) => t >= h.time && t <= h.time + 1.6 &&
+        Math.abs(x - frame[2]) <= 2 && (x < 11.5) === h.deuce);
+      if (track.filter(([,peak])=>peak >= 14).length < 2) return false;
+      const i = Math.floor(h.time / Motion.BIN);
+      const before = data.motion.subarray(Math.max(0,i-4),i);
+      const after = data.motion.subarray(i,i+7);
+      return before.length >= 3 && Math.max(...after) > Math.max(...before)*2 + 0.002;
+    };
+    const confirmsAnchor = a => a.end === 0 ? hasHit(a.time)
+      : hits.some(t => t >= a.time - 0.2 && t <= a.time + 2.2);
+    for (let i = 1; i + 1 < events.length; i++) {
+      const [a,b,c] = events.slice(i - 1, i + 2);
+      if (a.end === b.end && b.end === c.end && a.deuce === c.deuce && a.deuce !== b.deuce &&
+          legalGap(a,b) && legalGap(b,c)) supported.add(b.time);
+    }
+
+    // 같은 서버가 같은 쪽에서 다시 관측되면 중간 반대쪽을 찾는다.
+    // 앞에 번갈아 친 서브가 세 번 관측된 경우에만, 네 번째 포인트 후보와 다음 듀스 시작도 확인한다.
+    for (let i = 1; i < events.length; i++) {
+      const a = events[i-1], b = events[i], previous = events.slice(Math.max(0,i-3),i);
+      const sameEnd = a.end === b.end && a.deuce === b.deuce;
+      const nextGame = a.end !== b.end && b.deuce && a.deuce && previous.length === 3 &&
+        previous[0].deuce && !previous[1].deuce && previous.every((p,j) =>
+          p.end === a.end && (!j || legalGap(previous[j-1],p)));
+      if ((!sameEnd && !nextGame) || b.time - a.time < 14 || b.time - a.time > 65) continue;
+      const candidates = hints.filter(h => h.end === a.end && h.deuce !== a.deuce &&
+        legalGap(a,h) && legalGap(h,b) && !anchors.some(p => Math.abs(p.time - h.time) < 3) &&
+        (hasHit(h.time) || (sameEnd && confirmsAnchor(a) && confirmsAnchor(b) &&
+          (h.end === 0 ? h.strength >= 0.32 : quietSwing(h)))));
+      if (!candidates.length) continue;
+      const best = candidates.reduce((current,h) => h.strength > current.strength ? h : current);
+      // 같은 자리에서 먼저 작은 동작이 보였으면 폴트나 렛 뒤 재서브일 수 있다.
+      // 한 프레임의 잡음으로 앞부분이 늘어나지 않게 같은 위치의 연속 관측을 확인한다.
+      const position = best.end === 1 && far.find(([t]) => t === best.time)?.[2];
+      const earlier = position && distant.find(([t,,x]) => best.time - t >= 2 && best.time - t <= 6 &&
+        Math.abs(x - position) <= 2 && (x < 11.5) === best.deuce && legalGap(a,{time:t}) &&
+        distant.filter(([u,,otherX]) => u >= t && u <= t + 1.4 &&
+          Math.abs(otherX - position) <= 2 && (otherX < 11.5) === best.deuce).length >= 3);
+      if (earlier) recovered.push(earlier[0]);
+      recovered.push(best.time);
+    }
+    return {supported:[...supported], recovered};
+  }
+
+  function restoreServicePoints(ranges, data, order, duration, options) {
+    const missing = [...order.supported, ...order.recovered]
+      .filter(t => !ranges.some(r => r.start < t + 2 && r.end > t - 2))
+      .sort((a,b) => a-b);
+    const restored = segments(data, missing, duration, {...options,maxGap:Math.min(options.maxGap,2)});
+    return mergeRanges([...ranges, ...restored]);
+  }
+
   // 서브 자세가 보이지 않아도 연속 타구나 움직임을 동반한 강한 타구를 살린다.
   function combined(data, serves, db, duration, options) {
     const { sens, maxGap, pre, post } = options;
     const soundGap = Math.min(maxGap, options.soundGap ?? 2.6);
-    const starts = [...serves,...farServes(data,sens)].sort((a,b)=>a-b);
+    const farStarts = farServes(data,sens);
     const soundThreshold = options.soundThreshold ?? 33 - 2 * sens;
     const raw = db ? Detect.findHits(db, soundThreshold) : [];
+    const softer = db ? Detect.findHits(db, soundThreshold - 5) : [];
+    const finish = ranges => options.court
+      ? restoreServicePoints(ranges, data, reviewServiceOrder(data, serves, farStarts, options.court, softer),
+        duration, options)
+      : mergeRanges(ranges);
+    const starts = [...serves,...farStarts].sort((a,b)=>a-b);
     // 소리로 랠리를 이어갈 수 있으면 걸어 다니는 동작만으로 구간이 길어지지 않게 한다.
     const pose = segments(data, starts, duration, raw.length ? {...options, maxGap: Math.min(maxGap, 2)} : options);
 
@@ -270,7 +396,7 @@ const Serve = (() => {
     const levels = raw.map(level).sort((a,b) => a-b);
     const floor = levels.length < 30 ? -Infinity : levels[Math.floor(levels.length * 0.3)] - 1;
     const hits = raw.filter(t => level(t) >= floor);
-    if (!hits.length) return pose;
+    if (!hits.length) return finish(pose);
 
     const sorted = Float32Array.from(data.motion).sort();
     const quiet = sorted[Math.floor(sorted.length * 0.2)];
@@ -281,7 +407,6 @@ const Serve = (() => {
       return Math.max(...nearby) > quiet + Math.max(0.001, (active - quiet) * 0.5);
     };
     const strong = new Set(Detect.findHits(db, soundThreshold + 4));
-    const softer = Detect.findHits(db, soundThreshold - 5);
     const groups = [];
     for (const t of hits) {
       const g = groups[groups.length - 1];
@@ -326,16 +451,28 @@ const Serve = (() => {
         end: Math.min(duration, last + post + 1),
       });
     }
+    return finish(candidates);
+  }
+
+  function mergeRanges(ranges) {
     const out = [];
-    for (const range of candidates.sort((a,b) => a.start - b.start)) {
+    for (const range of ranges.sort((a,b) => a.start - b.start)) {
       const prev = out[out.length - 1];
       if (prev && range.start <= prev.end) prev.end = Math.max(prev.end, range.end);
-      else out.push(range);
+      else out.push({...range});
     }
     return out;
   }
 
-  return { autoDefaults, capture, findServes, farServes, segments, combined, armLift, behindBaseline, regions };
+  // 코트를 찾지 못하면 조용한 경기 구간을 움직임으로도 복구한다.
+  function withoutCourt(data, db, duration, options) {
+    const sound = combined(data, [], db, duration, options);
+    const motion = Motion.segments(data.motion, duration, options);
+    return mergeRanges([...sound, ...motion]);
+  }
+
+  return { autoDefaults, capture, findServes, farServes, reviewServiceOrder, restoreServicePoints,
+    segments, combined, withoutCourt, armLift, behindBaseline, regions };
 })();
 
 

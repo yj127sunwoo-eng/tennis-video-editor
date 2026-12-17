@@ -276,7 +276,8 @@ function update() {
   let found = [];
   if (state.auto && analyzed()) {
     const data = state.pose || { motion: state.motion };
-    found = Serve.combined(data, state.hits, state.db, state.movie.duration, o);
+    found = state.pose ? Serve.combined(data, state.hits, state.db, state.movie.duration, {...o, court:state.court})
+      : Serve.withoutCourt(data, state.db, state.movie.duration, o);
     if (!found.length) found = Motion.segments(state.motion, state.movie.duration, o);
   }
   const auto = found
