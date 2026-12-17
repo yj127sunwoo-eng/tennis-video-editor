@@ -29,25 +29,36 @@ const Detect = (() => {
   // 1.5kHz 이상만 남겨 말소리·바람 소리를 줄이고, 10ms마다 에너지를 누적
   function makeMeter(duration) {
     const sum = new Float64Array(Math.ceil(duration / HOP) + 10);
+    const voice = new Float64Array(sum.length);
     const n = new Uint32Array(sum.length);
     let rate = 0, b0, b1, b2, a1, a2, x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+    let upper = 0, lower = 0, upperStep, lowerStep;
     return {
       push(mono, sampleRate, time) {
         if (rate !== sampleRate) {
           rate = sampleRate;
           const w = 2 * Math.PI * 1500 / rate, al = Math.sin(w) / Math.SQRT2, c = Math.cos(w), a0 = 1 + al;
           b0 = (1 + c) / 2 / a0; b1 = -(1 + c) / a0; b2 = b0; a1 = -2 * c / a0; a2 = (1 - al) / a0;
+          upperStep = 1-Math.exp(-2*Math.PI*1450/rate);
+          lowerStep = 1-Math.exp(-2*Math.PI*190/rate);
         }
         for (let i = 0; i < mono.length; i++) {
           const x = mono[i], y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
           x2 = x1; x1 = x; y2 = y1; y1 = y;
+          upper += upperStep*(x-upper);
+          lower += lowerStep*(x-lower);
+          const band = upper-lower;
           const k = Math.floor((time + i / rate) / HOP);
-          if (k >= 0 && k < sum.length) { sum[k] += y * y; n[k]++; }
+          if (k >= 0 && k < sum.length) { sum[k] += y * y; voice[k] += band*band; n[k]++; }
         }
       },
       result() {
         const db = new Float32Array(Math.ceil(duration / HOP));
-        for (let i = 0; i < db.length; i++) db[i] = n[i] ? 10 * Math.log10(sum[i] / n[i] + 1e-10) : -100;
+        db.voice = new Float32Array(db.length);
+        for (let i = 0; i < db.length; i++) {
+          db[i] = n[i] ? 10 * Math.log10(sum[i] / n[i] + 1e-10) : -100;
+          db.voice[i] = n[i] ? 10 * Math.log10(voice[i] / n[i] + 1e-10) : -100;
+        }
         return db;
       },
     };
@@ -179,6 +190,24 @@ const Detect = (() => {
     return hits;
   }
 
+  // 말소리 대역이 일정 시간 이어지는 부분을 찾는다. 발화 내용은 판독하지 않는다.
+  function voiceActivity(db) {
+    if (!db?.voice) return [];
+    const floor = noiseFloor(db.voice), out = [];
+    for (let i=0; i<db.voice.length; i+=5) {
+      let voiced = 0;
+      for (let j=i; j<i+5 && j<db.voice.length; j++) {
+        const value = db.voice[j];
+        if (value > -55 && value > floor[Math.floor(j/block)]+6 && value > db[j]+4) voiced++;
+      }
+      if (voiced < 3) continue;
+      const start=i*HOP, end=Math.min(db.length,i+5)*HOP, last=out.at(-1);
+      if (last && start-last.end<=0.25) { last.end=end; last.voiced+=voiced*HOP; }
+      else out.push({start,end,voiced:voiced*HOP});
+    }
+    return out.filter(run=>run.voiced>=0.18);
+  }
+
   // 타구음을 랠리로 묶고 앞뒤 여유를 붙임
   function segments(hits, duration, { maxGap, minHits, pre, post }) {
     const groups = [];
@@ -197,5 +226,5 @@ const Detect = (() => {
     return out;
   }
 
-  return { HOP, envelope, findHits, segments };
+  return { HOP, envelope, findHits, segments, voiceActivity };
 })();

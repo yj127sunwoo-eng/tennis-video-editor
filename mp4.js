@@ -202,7 +202,7 @@ const MP4 = (() => {
     return { parts, duration: vTotal };
   }
 
-  // 수동 편집은 디코딩에 필요한 앞 프레임을 보관하되 재생 구간에서는 제외한다.
+  // 지정한 시각대로 자를 때 디코딩에 필요한 앞 프레임은 저장하고 재생에서는 제외한다.
   function planMarked(movie, segments) {
     const {video, audio, movieTimescale} = movie;
     const parts = [], edits = [[],[]], units = [0,0];
@@ -245,7 +245,7 @@ const MP4 = (() => {
         }
       }
       shown += duration;
-      parts.push({v,a});
+      parts.push({v,a,start:first,end:first+duration/movieTimescale});
     }
     if (!parts.length) throw new Error('표시한 구간에 저장할 영상 프레임이 없습니다.');
     return { parts, duration:shown/movieTimescale, edits };
@@ -396,5 +396,5 @@ const MP4 = (() => {
     return { blob, duration };
   }
 
-  return { parse, cut, plan, children, read };
+  return { parse, cut, plan, planMarked, children, read };
 })();

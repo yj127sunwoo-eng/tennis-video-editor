@@ -1,7 +1,7 @@
 'use strict';
 const $ = (id) => document.getElementById(id);
 const video = $('video');
-const state = { movie: null, db: null, hits: [], segments: [], markFrom: null, url: null, busy: false, auto: null, motion: null, pose: null, court: null };
+const state = { movie: null, db: null, hits: [], segments: [], splits: [], skippedSplits: [], markFrom: null, url: null, busy: false, auto: null, motion: null, pose: null, court: null };
 const analyzed = () => !!state.motion;
 
 // 코트 네 모서리를 눌러 베이스라인 위치를 알려줌 (영상별로 저장)
@@ -57,6 +57,10 @@ function pickCourt(e) {
 
 // 직접 표시한 구간은 영상별로 저장해 두어, 앱이 꺼져도 이어서 작업할 수 있게 함
 const storeKey = () => `marks:${state.movie.file.name}:${state.movie.file.size}`;
+const splitKey = () => `splits:${state.movie.file.name}:${state.movie.file.size}`;
+function rememberSplits() {
+  localStorage.setItem(splitKey(), JSON.stringify({splits:state.splits,skipped:state.skippedSplits}));
+}
 function remember() {
   if (state.movie) localStorage.setItem(storeKey(), JSON.stringify(state.segments.filter((s) => s.manual)));
 }
@@ -97,7 +101,7 @@ async function locateCourt(video, duration) {
   video.pause();
   try {
     // 영상 첫 프레임이 검거나 사람이 코트를 가릴 수 있다.
-    for (const time of [3,12]) {
+    for (const time of [3,12,30,60]) {
       if (time >= duration) break;
       const ready = waitForFrame(video,'seeked');
       video.currentTime = time;
@@ -116,7 +120,7 @@ async function load(file) {
   state.busy = true;
   $('editor').hidden = true;
   $('fileName').textContent = '';
-  Object.assign(state, { movie: null, db: null, motion: null, pose: null, court: null, hits: [], segments: [] });
+  Object.assign(state, { movie: null, db: null, motion: null, pose: null, court: null, hits: [], segments: [], splits: [], skippedSplits: [] });
   setMark(null);
   refreshControls();
   $('saveMsg').textContent = '';
@@ -128,6 +132,9 @@ async function load(file) {
     video.load();
     video.playbackRate = video.defaultPlaybackRate;
     state.segments = JSON.parse(localStorage.getItem(storeKey()) || '[]');
+    const splitState = JSON.parse(localStorage.getItem(splitKey()) || '{}');
+    state.splits = splitState.splits || [];
+    state.skippedSplits = splitState.skipped || [];
     state.court = JSON.parse(localStorage.getItem(courtKey()) || 'null');
     picking = null;
     $('courtCanvas').hidden = true;
@@ -276,8 +283,7 @@ function update() {
   let found = [];
   if (state.auto && analyzed()) {
     const data = state.pose || { motion: state.motion };
-    found = state.pose ? Serve.combined(data, state.hits, state.db, state.movie.duration, {...o, court:state.court})
-      : Serve.withoutCourt(data, state.db, state.movie.duration, o);
+    found = Serve.editRallies(data, state.hits, state.db, state.movie.duration, {...o, court:state.pose ? state.court : null});
     if (!found.length) found = Motion.segments(state.motion, state.movie.duration, o);
   }
   const auto = found
@@ -326,17 +332,76 @@ function render() {
     : state.auto ? (analyzed() ? '경기 장면을 찾지 못했어요. 수동 편집에서 남길 장면을 고를 수 있어요.' : '편집하기를 누르면 분석을 시작합니다.') : '영상에서 “서브 시작”과 “랠리 끝”을 눌러 남길 장면을 고르세요.';
   $('save').disabled = $('share').disabled = !active().length;
   $('save').textContent = active().length ? '편집본 다운로드' : '다운로드할 구간이 아직 없습니다';
+  renderSplits();
   draw();
 }
 
 function merged() {
   const out = [];
-  for (const s of active()) {
+  for (const s of active().sort((a,b)=>a.start-b.start)) {
     const p = out[out.length - 1];
     if (p && s.start <= p.end) p.end = Math.max(p.end, s.end);
     else out.push({ start: s.start, end: s.end });
   }
   return out;
+}
+
+function updateSplit(time, action) {
+  if (!state.movie || state.busy || !Number.isFinite(time) || time<=0 || time>=state.movie.duration) return;
+  if (action==='add' && !state.splits.some(t=>Math.abs(time-t)<1)) {
+    state.splits.push(time);
+    state.splits.sort((a,b)=>a-b);
+  }
+  if (action==='remove') state.splits=state.splits.filter(t=>t!==time);
+  if (action==='skip') state.skippedSplits.push(time);
+  rememberSplits();
+  renderSplits();
+}
+
+function renderSplits() {
+  const ranges = merged(), list = $('splitList');
+  $('splitReview').hidden = !ranges.length;
+  list.textContent = '';
+  const row = (text, buttons) => {
+    const element = document.createElement('div');
+    element.className = 'row';
+    const label = document.createElement('span');
+    label.textContent = text;
+    element.append(label);
+    for (const [title,action] of buttons) {
+      const button = document.createElement('button');
+      button.textContent = title;
+      button.onclick = action;
+      element.append(button);
+    }
+    list.append(element);
+  };
+  const seek = time => () => { video.pause(); video.currentTime=time; };
+  for (const time of state.splits) row(`${fmt(time)}에서 나눔`,[
+    ['영상 보기',seek(time)],['나누기 취소',()=>updateSplit(time,'remove')]
+  ]);
+  if (!state.auto || !analyzed()) return;
+  for (let i=1; i<ranges.length; i++) {
+    const before=ranges[i-1], after=ranges[i];
+    if (after.start-before.end<35 || before.end<12 || state.movie.duration-after.start<12) continue;
+    const time=after.start;
+    if (state.splits.some(t=>t>=before.end-1 && t<=after.start+1) ||
+        state.skippedSplits.some(t=>Math.abs(t-time)<4)) continue;
+    row(`${fmt(time)}부터 새 세트나 경기인가요?`,[
+      ['영상 보기',seek(time)],['여기서 나누기',()=>updateSplit(time,'add')],['이어서 저장',()=>updateSplit(time,'skip')]
+    ]);
+  }
+}
+
+function outputGroups() {
+  const ranges=merged(), groups=[];
+  const edges=[0,...state.splits,state.movie.duration];
+  for (let i=1; i<edges.length; i++) {
+    const parts=ranges.map(r=>({start:Math.max(r.start,edges[i-1]),end:Math.min(r.end,edges[i])}))
+      .filter(r=>r.end-r.start>=0.05);
+    if (parts.length) groups.push(parts);
+  }
+  return groups;
 }
 
 function draw() {
@@ -385,33 +450,45 @@ function tick() {
 requestAnimationFrame(tick);
 
 const isPhone = matchMedia('(pointer: coarse)').matches;
-const outputName = () => state.movie.file.name.replace(/\.[^.]+$/, '') + '_편집본.mp4';
+const outputName = (index,total) => state.movie.file.name.replace(/\.[^.]+$/, '') +
+  (total>1 ? `_편집본_${index+1}.mp4` : '_편집본.mp4');
 
 // 휴대폰의 공유 창 (아이폰은 여기서 "비디오 저장"을 누르면 사진첩에 들어감)
 async function share() {
   const msg = $('saveMsg');
   try {
-    const { blob } = MP4.cut(state.movie, merged(), {marked: state.auto === false});
-    await navigator.share({ files: [new File([blob], outputName(), { type: 'video/mp4' })] });
+    const groups=outputGroups();
+    const files=groups.map((parts,i)=>{
+      const {blob}=MP4.cut(state.movie,parts,{marked:true});
+      return new File([blob],outputName(i,groups.length),{type:'video/mp4'});
+    });
+    await navigator.share({ files });
     msg.textContent = '';
   } catch (e) {
     if (e.name !== 'AbortError') { console.error(e); msg.textContent = '공유할 수 없습니다. "편집본 다운로드"를 눌러 주세요.'; }
   }
 }
 
-let lastUrl = null;
+let downloadUrls = [];
 // 누르면 바로 브라우저의 다운로드 폴더에 저장 (원본은 그대로)
 function save() {
   const msg = $('saveMsg');
   try {
-    const name = outputName();
-    const { blob, duration } = MP4.cut(state.movie, merged(), {marked: state.auto === false});
-    if (lastUrl) URL.revokeObjectURL(lastUrl);
-    lastUrl = URL.createObjectURL(blob);
-    const link = Object.assign(document.createElement('a'), { href: lastUrl, download: name, textContent: '안 받아졌으면 여기를 누르세요' });
-    link.click();
-    msg.textContent = `다운로드를 시작했습니다: ${name} (길이 ${fmt(duration)}) · `;
-    msg.append(link);
+    if (state.auto && state.busy) return;
+    for (const url of downloadUrls) URL.revokeObjectURL(url);
+    downloadUrls=[];
+    const groups=outputGroups();
+    msg.textContent=groups.length>1 ? '저장할 파일을 누르세요.' : '';
+    for (const [i,parts] of groups.entries()) {
+      const name=outputName(i,groups.length), {blob,duration}=MP4.cut(state.movie,parts,{marked:true});
+      const href=URL.createObjectURL(blob);
+      downloadUrls.push(href);
+      const link=Object.assign(document.createElement('a'),{href,download:name,textContent:`${name} (${fmt(duration)})`});
+      if (groups.length===1) link.click();
+      const line=document.createElement('div');
+      line.append(link);
+      msg.append(line);
+    }
   } catch (e) {
     console.error(e);
     msg.textContent = '다운로드 실패: ' + e.message;
@@ -434,6 +511,7 @@ addEventListener('drop', (e) => {
 for (const id of ['gap', 'pre', 'post']) $(id).oninput = update;
 $('save').onclick = save;
 $('share').onclick = share;
+$('addSplit').onclick = () => updateSplit(video.currentTime,'add');
 $('share').hidden = !(isPhone && navigator.canShare?.({ files: [new File([''], 'a.mp4', { type: 'video/mp4' })] }));
 // 인터넷 주소로 열었을 때만: 한 번 연 뒤에는 인터넷 없이도 실행
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js');

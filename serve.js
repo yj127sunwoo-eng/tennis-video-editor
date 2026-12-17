@@ -2,6 +2,7 @@
 'use strict';
 const Serve = (() => {
   const STEP = 0.25; // 0.25초마다 자세를 확인
+  const RETRY_GAP = 5;
   // 자세와 소리의 기준을 별도로 조절해 작은 타구를 잡되 주변 소음은 제한한다.
   const autoDefaults = Object.freeze({sens: 7, soundThreshold: 21, soundGap: 2.2});
   let loading = null;
@@ -168,10 +169,10 @@ const Serve = (() => {
         g.drawImage(el, el.videoWidth * x, el.videoHeight * y, sw, sh, 0, 0, canvas.width, canvas.height);
         for (const person of model.detect(canvas).landmarks) {
           const lift = armLift(person);
-          if (lift <= -1) continue;
           if (lift > 0) followUntil = t+0.65;
           const [fx, fy, torso] = footOf(person);
-          people.push([lift, x + fx * w, y + fy * h, torso * h]);
+          const px=x+fx*w, py=y+fy*h, size=torso*h;
+          if (lift > -1 || (size>0 && behindBaseline(px,py,size,court))) people.push([lift,px,py,size]);
         }
       }
       lifts.push([t, people]);
@@ -464,6 +465,119 @@ const Serve = (() => {
     return out;
   }
 
+  function editRallies(data, serves, db, duration, options) {
+    let basic = options.court ? combined(data,serves,db,duration,options)
+      : withoutCourt(data,db,duration,options);
+    // 바닥의 색 경계로 추정한 비스듬한 코트에서는 작은 선수가 보이는 위치가 덜 정확하다.
+    // 이 경우 코트 위치를 쓰지 않는 움직임·타구음 결과도 함께 보존한다.
+    if (options.court?.estimated) {
+      const recovered=db ? RallyModel.recover(data.motion,db,duration) : [];
+      basic=mergeRanges([...basic,...withoutCourt(data,db,duration,options),...recovered]);
+    }
+    if (!basic.length) return basic;
+    const voices = Detect.voiceActivity(db);
+    const strongHits = db ? Detect.findHits(db,options.soundThreshold) : [];
+    const softHits = db ? Detect.findHits(db,options.soundThreshold-7) : [];
+    const sorted = Float32Array.from(data.motion).sort();
+    const quiet = sorted[Math.floor(sorted.length*0.25)] || 0;
+    const moving = sorted[Math.floor(sorted.length*0.65)] || quiet;
+    const observed = [];
+    if (options.court) {
+      for (const time of serves) {
+        const frame = data.lifts.find(([t])=>t===time);
+        const player = frame?.[1].filter(([lift,x,y,torso])=>
+          lift>0 && behindBaseline(x,y,torso,options.court)).sort((a,b)=>b[0]-a[0])[0];
+        if (!player) continue;
+        const [,x,y,torso]=player;
+        const side=serviceSide(x,y,torso,options.court);
+        if (side) observed.push({time,x,y,torso,...side});
+      }
+      for (const time of farServes(data,options.sens)) {
+        const frame = data.far.find(([t])=>t===time);
+        if (!frame || observed.some(p=>Math.abs(p.time-time)<1.5)) continue;
+        observed.push({time,end:1,deuce:frame[2]<11.5});
+      }
+      observed.sort((a,b)=>a.time-b.time);
+    }
+
+    const expanded = basic.map(range=>{
+      const serve = observed.find(s=>s.time>=range.start && s.time<=Math.min(range.end,range.start+6));
+      let {start,end}=range;
+      if (serve?.torso) {
+        const ready = data.lifts.filter(([t,people])=>t>=serve.time-8 && t<=serve.time &&
+          people.some(([,x,y])=>Math.hypot((x-serve.x)*options.court.aspect,y-serve.y)<serve.torso*0.8));
+        const nearby = [];
+        for (let i=ready.length-1; i>=0; i--) {
+          if ((nearby.at(-1) ?? serve.time)-ready[i][0]>1.5) break;
+          nearby.push(ready[i][0]);
+        }
+        if (nearby.length>=2) start=Math.min(start,nearby.at(-1)-0.15);
+      }
+      // 베이스라인 준비나 연속된 작은 공 튀김 소리가 서브보다 앞서면 처음부터 살린다.
+      if (serve) {
+        const strike = strongHits.find(t=>t>=serve.time-0.3 && t<=serve.time+1.6);
+        const bounces=softHits.filter(t=>t>=serve.time-7 && t<serve.time-0.25 &&
+          (!strike || db[Math.round(t/Detect.HOP)]<db[Math.round(strike/Detect.HOP)]-4));
+        const bounceRun=[];
+        for (let i=bounces.length-1; i>=0; i--) {
+          if ((bounceRun.at(-1) ?? serve.time)-bounces[i]>1.4) break;
+          bounceRun.push(bounces[i]);
+        }
+        if (bounceRun.length>=2) start=Math.min(start,bounceRun.at(-1)-0.15);
+      }
+      // 끝난 뒤 조용해졌다가 다시 걸어 움직이기 시작하면 그 시점을 대화 보존의 한계로 삼는다.
+      const lastHit=strongHits.findLast(t=>t>=range.start && t<=range.end);
+      if (lastHit!==undefined) {
+        const lastBin=Math.floor(lastHit/Motion.BIN);
+        const safeEnd=Math.min(range.end+5,duration);
+        let settled=false, walking=safeEnd;
+        for (let i=lastBin+2; i<Math.floor(safeEnd/Motion.BIN)-1; i++) {
+          if (data.motion[i]<=quiet*1.2+0.001) settled=true;
+          if (settled && data.motion[i]>moving && data.motion[i+1]>moving &&
+              !strongHits.some(t=>t>=i*Motion.BIN-0.4 && t<(i+2)*Motion.BIN)) {
+            walking=i*Motion.BIN;
+            break;
+          }
+        }
+        const nextServe=observed.find(p=>p.time>lastHit+0.7);
+        const tailVoice=voices.filter(voice=>voice.start>=lastHit && voice.start<=range.end+0.8);
+        const reply=softHits.some(t=>t>lastHit+0.4 && t<Math.min(range.end,walking+1));
+        const singleServe=serve && Math.abs(lastHit-serve.time)<1.5 &&
+          !strongHits.some(t=>t>=range.start && t<serve.time-0.4);
+        if (!reply && (!nextServe || nextServe.time>=range.end)) {
+          if (walking<safeEnd && walking<end) end=walking;
+          if (singleServe && !tailVoice.length) {
+            const ballDown = data.motion.findIndex((v,i)=>i>=lastBin+2 && i<=lastBin+5 &&
+              v<=quiet*1.2+0.001 && data.motion[i+1]<=quiet*1.2+0.001);
+            if (ballDown>=0) end=Math.min(end,ballDown*Motion.BIN+1);
+          }
+        }
+        for (const voice of tailVoice) {
+          if (voice.start>=lastHit && voice.start<=end+0.8 && voice.end>lastHit+0.25)
+            end=Math.max(end,Math.min(voice.end+0.12,walking,safeEnd));
+        }
+      }
+      return {start:Math.max(0,start-0.12),end:Math.min(duration,end+0.12)};
+    });
+    for (let i=1; i<observed.length; i++) {
+      const before=observed[i-1], after=observed[i];
+      if (after.time-before.time<=RETRY_GAP && before.end===after.end && before.deuce===after.deuce)
+        expanded.push({start:before.time,end:after.time});
+    }
+    // 같은 포인트 속 로브, 가림, 짧은 연습 중단은 앞뒤 타구와 이어지는 움직임을 확인한다.
+    const cuts=mergeRanges(expanded);
+    for (let i=1; i<cuts.length; i++) {
+      const a=cuts[i-1], b=cuts[i], gap=b.start-a.end;
+      if (gap>RETRY_GAP || observed.some(p=>p.time>=b.start && p.time<=b.start+3)) continue;
+      const nearEnd=strongHits.filter(t=>t>=a.end-4 && t<=a.end);
+      const nearStart=strongHits.filter(t=>t>=b.start && t<=b.start+4);
+      const movingBins=data.motion.subarray(Math.floor(a.end/Motion.BIN),Math.ceil(b.start/Motion.BIN));
+      if (nearEnd.length && nearStart.length && movingBins.length &&
+          movingBins.filter(v=>v>quiet).length>=movingBins.length*0.5) expanded.push({start:a.end,end:b.start});
+    }
+    return mergeRanges(expanded);
+  }
+
   // 코트를 찾지 못하면 조용한 경기 구간을 움직임으로도 복구한다.
   function withoutCourt(data, db, duration, options) {
     const sound = combined(data, [], db, duration, options);
@@ -471,7 +585,7 @@ const Serve = (() => {
     return mergeRanges([...sound, ...motion]);
   }
 
-  return { autoDefaults, capture, findServes, farServes, reviewServiceOrder, restoreServicePoints,
+  return { autoDefaults, capture, findServes, farServes, reviewServiceOrder, restoreServicePoints, editRallies,
     segments, combined, withoutCourt, armLift, behindBaseline, regions };
 })();
 
